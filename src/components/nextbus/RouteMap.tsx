@@ -167,8 +167,9 @@ function LeafletCorridorMap({
   const busLayerRef = useRef<L.LayerGroup | null>(null);
   const userLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFitKeyRef = useRef<string>('');
+  const lastBoundsRef = useRef<Array<[number, number]>>([]);
 
-  // Initialize Leaflet map once with clean CARTO Voyager tiles (falls back to OSM on error)
+  // Initialize Leaflet map once with watermark-free Esri World Street Map (falls back to OSM on error)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -179,15 +180,15 @@ function LeafletCorridorMap({
       zoomControl: false,
     });
 
-    const voyagerTiles = L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    const esriTiles = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
       {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors',
         maxZoom: 19,
       },
     );
     let fallbackAdded = false;
-    voyagerTiles.on('tileerror', () => {
+    esriTiles.on('tileerror', () => {
       if (fallbackAdded) return;
       fallbackAdded = true;
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -195,7 +196,7 @@ function LeafletCorridorMap({
         maxZoom: 19,
       }).addTo(map);
     });
-    voyagerTiles.addTo(map);
+    esriTiles.addTo(map);
 
     routeLayerRef.current = L.layerGroup().addTo(map);
     busLayerRef.current = L.layerGroup().addTo(map);
@@ -204,6 +205,9 @@ function LeafletCorridorMap({
 
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
+      if (lastBoundsRef.current.length >= 2) {
+        map.fitBounds(lastBoundsRef.current, { padding: [56, 56], maxZoom: 13 });
+      }
     });
     ro.observe(el);
 
@@ -215,6 +219,7 @@ function LeafletCorridorMap({
       busLayerRef.current = null;
       userLayerRef.current = null;
       lastFitKeyRef.current = '';
+      lastBoundsRef.current = [];
     };
   }, []);
 
@@ -353,11 +358,15 @@ function LeafletCorridorMap({
       marker.addTo(layer);
     }
 
-    // Keep city-wide framing (maxZoom 12) so deployed viewport matches AI Studio Google Maps view
+    // Keep city-wide framing centered cleanly on the active route
     const fitKey = `${fromStopId || ''}|${toStopId || ''}|${activeOption?.tripId || ''}`;
-    if (boundsPts.length >= 2 && lastFitKeyRef.current !== fitKey) {
-      lastFitKeyRef.current = fitKey;
-      map.fitBounds(boundsPts, { padding: [64, 64], maxZoom: 12 });
+    if (boundsPts.length >= 2) {
+      lastBoundsRef.current = boundsPts;
+      if (lastFitKeyRef.current !== fitKey) {
+        lastFitKeyRef.current = fitKey;
+        map.invalidateSize({ animate: false });
+        map.fitBounds(boundsPts, { padding: [56, 56], maxZoom: 13 });
+      }
     }
   }, [lang, fromStopId, toStopId, selectedStopId, activeOption, isDark, onSelectStop]);
 
