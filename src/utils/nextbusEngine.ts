@@ -1,4 +1,5 @@
-import { CORE_ROUTE_STATION_IDS, SEGMENT_MINUTES, STATION_MAP, STATIONS } from '../data/nextbusSeed';
+import { METRO_ROUTES, METRO_STOP_META, MULTIMODAL_WALK_TRANSFERS, type MultimodalRoute } from '../data/metroData';
+import { CORE_ROUTE_STATION_IDS, SEGMENT_MINUTES, STATION_MAP } from '../data/nextbusSeed';
 import { ROUTES, STOP_MAP, STOPS as TRANSIT_STOPS, WALK_TRANSFERS } from '../data/transitData';
 import type {
   BusOption,
@@ -9,9 +10,15 @@ import type {
   RiskLevel,
   ServiceNetworkBadge,
   TimetableTrip,
+  TransferPoint,
+  TransportMode,
 } from '../types/nextbus';
 
 const CORE_COUNT = 8;
+
+const ALL_MULTIMODAL_ROUTES: MultimodalRoute[] = [...ROUTES, ...METRO_ROUTES];
+const ALL_WALK_TRANSFERS = [...WALK_TRANSFERS, ...MULTIMODAL_WALK_TRANSFERS];
+const MULTI_HUB_IDS = new Set(['kalupur', 'old_high_court', 'ranip', 'shivranjani', 'vasna', 'navrangpura']);
 
 const SEED_TO_TRANSIT_ALIAS: Record<string, string> = {
   kalupur_rly: 'kalupur',
@@ -34,7 +41,6 @@ const SEED_TO_TRANSIT_ALIAS: Record<string, string> = {
   panjrapole: 'nehrunagar',
   himmatlal_park: 'shivranjani',
   andhjan_mandal: 'shivranjani',
-  usmanpura: 'income_tax',
   gandhi_ashram: 'rto',
   subhash_bridge: 'rto',
 };
@@ -53,27 +59,42 @@ function coordsDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number
 }
 
 function distanceKm(fromStopId: string, toStopId: string): number {
-  const a = STATION_MAP[fromStopId];
-  const b = STATION_MAP[toStopId];
+  const a = STATION_MAP[fromStopId] || METRO_STOP_META[fromStopId];
+  const b = STATION_MAP[toStopId] || METRO_STOP_META[toStopId];
   if (!a || !b) return 2;
   return coordsDistanceKm(a.lat, a.lng, b.lat, b.lng);
 }
 
-/** Resolve any 104-station ID to the nearest BRTS/AMTS multimodal stop in transitData. */
+function getStopLabel(stopId: string): string {
+  return STOP_MAP[stopId]?.name || METRO_STOP_META[stopId]?.name || STATION_MAP[stopId]?.name || stopId;
+}
+
+function formatModeName(mode: TransportMode): string {
+  if (mode === 'METRO') return 'Metro';
+  if (mode === 'WALK') return 'Walk';
+  return mode;
+}
+
+/** Resolve any 107+ station ID to the nearest BRTS/AMTS/Metro multimodal node. */
 function resolveTransitStop(seedStopId: string): { stopId: string; extraWalkMins: number; snappedFromName?: string } | null {
-  if (STOP_MAP[seedStopId]) {
+  if (STOP_MAP[seedStopId] || METRO_STOP_META[seedStopId]) {
     return { stopId: seedStopId, extraWalkMins: 0 };
   }
   const alias = SEED_TO_TRANSIT_ALIAS[seedStopId];
-  if (alias && STOP_MAP[alias]) {
+  if (alias && (STOP_MAP[alias] || METRO_STOP_META[alias])) {
     return { stopId: alias, extraWalkMins: 2 };
   }
   const station = STATION_MAP[seedStopId];
   if (!station) return null;
 
+  const candidates: Array<{ id: string; lat: number; lng: number }> = [
+    ...TRANSIT_STOPS,
+    ...Object.values(METRO_STOP_META),
+  ];
+
   let bestStopId: string | null = null;
   let bestKm = Infinity;
-  for (const s of TRANSIT_STOPS) {
+  for (const s of candidates) {
     const km = coordsDistanceKm(station.lat, station.lng, s.lat, s.lng);
     if (km < bestKm) {
       bestKm = km;
@@ -157,13 +178,11 @@ export function offsetFromDirectionStart(stopId: string, direction: 'south' | 'n
       }
     }
   } else {
-    // Estimate realistic corridor offset using city distance from nearest terminal (~22 km/h BRTS speed)
     const terminalId = direction === 'south' ? 'rto' : 'maninagar';
     const km = distanceKm(terminalId, stopId);
     mins = Math.max(4, Math.min(48, Math.round((km / 22) * 60)));
   }
 
-  // Express buses shave ~20% time via fewer intermediate stops
   return isExpress ? Math.max(2, Math.round(mins * 0.8)) : mins;
 }
 
@@ -218,7 +237,6 @@ export function computeLeftBehindForecast(
       };
     }
 
-    // 0 reports: honest typical-hour crowd estimate
     if (h === 9 || h === 18 || h === 19) {
       return {
         status: 'estimated',
@@ -276,7 +294,7 @@ export function computeLeftBehindForecast(
   };
 }
 
-/** Instant deterministic risk explanation in EN / HI / GU (no network latency) */
+/** Instant deterministic risk explanation in EN / HI / GU (supports BRTS, AMTS, Metro & Multi-Modal) */
 export function buildRiskExplanation(
   opt: BusOption,
   alternative: BusOption | null,
@@ -286,25 +304,39 @@ export function buildRiskExplanation(
 ): string {
   const forecastLabel = forecastDisplayLabel || opt.forecast.label;
   const net = opt.network || 'BRTS';
-  const optBadge = net === 'BRTS + AMTS' ? opt.routeCode : `${net} ${opt.routeCode}`;
+  const isCombo = net === 'Multi-Modal' || net === 'BRTS + AMTS';
+  const optBadge = isCombo
+    ? opt.modeComboLabel || opt.routeCode
+    : net === 'METRO'
+      ? `Metro ${opt.routeCode}`
+      : `${net} ${opt.routeCode}`;
+
   const altNet = alternative?.network || 'BRTS';
-  const altBadge =
-    alternative ? (altNet === 'BRTS + AMTS' ? alternative.routeCode : `${altNet} ${alternative.routeCode}`) : '';
+  const altIsCombo = altNet === 'Multi-Modal' || altNet === 'BRTS + AMTS';
+  const altBadge = alternative
+    ? altIsCombo
+      ? alternative.modeComboLabel || alternative.routeCode
+      : altNet === 'METRO'
+        ? `Metro ${alternative.routeCode}`
+        : `${altNet} ${alternative.routeCode}`
+    : '';
 
   const hasBetterAlt =
     alternative &&
     alternative.tripId !== opt.tripId &&
     (opt.risk !== 'safe' || alternative.spareMins > opt.spareMins);
 
+  const walkTotal = opt.totalWalkMins ?? opt.walkToStationMins;
+
   if (lang === 'hi') {
-    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} मिनट अनुमानित देरी और ${opt.walkToStationMins} मिनट पैदल सहित)` : ` (${opt.walkToStationMins} मिनट पैदल सहित)`;
+    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} मिनट अनुमानित देरी और ${walkTotal} मिनट पैदल सहित)` : ` (${walkTotal} मिनट पैदल सहित)`;
     const riskText =
       opt.risk === 'safe'
         ? `${optBadge} (${opt.label}) सुरक्षित है क्योंकि यह ${arriveByTime} से ${opt.spareMins} मिनट पहले पहुँचती है${delayPart}।`
         : opt.risk === 'tight'
           ? `${optBadge} (${opt.label}) में समय कम है — ${arriveByTime} से सिर्फ ${opt.spareMins} मिनट अतिरिक्त हैं${delayPart}।`
           : `${optBadge} (${opt.label}) से ${Math.abs(opt.spareMins)} मिनट की देरी की संभावना है${delayPart}।`;
-    const crowdText = ` भीड़ अनुमान: ${forecastLabel}।`;
+    const crowdText = ` भीड़ अनुमान: ${forecastLabel}। कुल यात्रा समय: ${opt.totalTripMins} मिनट, अनुमानित किराया ₹${opt.fareInr}।`;
     const altText = hasBetterAlt
       ? ` अधिक बफर के लिए ${altBadge} (${alternative.label}) लें — ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} पर निकलें (${alternative.spareMins >= 0 ? `${alternative.spareMins} मिनट अतिरिक्त` : `${Math.abs(alternative.spareMins)} मिनट देरी`})।`
       : '';
@@ -312,14 +344,14 @@ export function buildRiskExplanation(
   }
 
   if (lang === 'gu') {
-    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} મિનિટ અંદાજિત મોડું અને ${opt.walkToStationMins} મિનિટ ચાલવા સહિત)` : ` (${opt.walkToStationMins} મિનિટ ચાલવા સહિત)`;
+    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} મિનિટ અંદાજિત મોડું અને ${walkTotal} મિનિટ ચાલવા સહિત)` : ` (${walkTotal} મિનિટ ચાલવા સહિત)`;
     const riskText =
       opt.risk === 'safe'
         ? `${optBadge} (${opt.label}) સલામત છે કારણ કે તે ${arriveByTime} પહેલાં ${opt.spareMins} મિનિટ વહેલી પહોંચે છે${delayPart}.`
         : opt.risk === 'tight'
           ? `${optBadge} (${opt.label}) માં ઓછો સમય છે — ${arriveByTime} પહેલાં ફક્ત ${opt.spareMins} મિનિટ વધારાની છે${delayPart}.`
           : `${optBadge} (${opt.label}) થી ${Math.abs(opt.spareMins)} મિનિટ મોડું થવાની શક્યતા છે${delayPart}.`;
-    const crowdText = ` ભીડ અંદાજ: ${forecastLabel}.`;
+    const crowdText = ` ભીડ અંદાજ: ${forecastLabel}. કુલ મુસાફરી સમય: ${opt.totalTripMins} મિનિટ, અંદાજિત ભાડું ₹${opt.fareInr}.`;
     const altText = hasBetterAlt
       ? ` વધુ સમય માટે ${altBadge} (${alternative.label}) લો — ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} વાગ્યે નીકળો (${alternative.spareMins >= 0 ? `${alternative.spareMins} મિનિટ વધારાની` : `${Math.abs(alternative.spareMins)} મિનિટ મોડું`}).`
       : '';
@@ -328,22 +360,27 @@ export function buildRiskExplanation(
 
   const delayClause =
     opt.delayMins > 0
-      ? ` alongside a ${opt.delayMins}-minute delay and a ${opt.walkToStationMins}-minute walk`
-      : ` with a ${opt.walkToStationMins}-minute walk`;
+      ? ` alongside a ${opt.delayMins}-minute delay and ${walkTotal} min walking`
+      : ` with ${walkTotal} min walking`;
   const riskSentence =
     opt.risk === 'safe'
       ? `${optBadge} (${opt.label}) is Safe because it gives you ${opt.spareMins} spare minutes before ${arriveByTime}${delayClause}.`
       : opt.risk === 'tight'
         ? `${optBadge} (${opt.label}) is Tight with only ${opt.spareMins} spare minutes before ${arriveByTime}${delayClause}.`
         : `${optBadge} (${opt.label}) is Likely late by ${Math.abs(opt.spareMins)} minutes past ${arriveByTime}${delayClause}.`;
+  const transferInfo =
+    opt.transferPoints && opt.transferPoints.length > 0
+      ? ` Transfer points: ${opt.transferPoints.map((tp) => tp.stopName).join(' → ')}.`
+      : '';
   const crowdSentence =
     opt.forecast.status === 'available'
       ? ` Left-behind risk is ${forecastLabel} (${opt.forecast.leftBehindCount} of ${opt.forecast.totalReports} reports).`
       : ` Expected crowd: ${forecastLabel}.`;
+  const summarySentence = ` Total time ${opt.totalTripMins} min · Estimated fare ₹${opt.fareInr}.`;
   const altSentence = hasBetterAlt
-    ? ` For a larger buffer, take the ${alternative.riskLabel} alternative, ${altBadge} (${alternative.label}), leaving at ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} and arriving at ${alternative.arriveTimeDisplay} with ${alternative.spareMins >= 0 ? `${alternative.spareMins} spare minutes` : `${Math.abs(alternative.spareMins)} minutes late`}.`
+    ? ` For a larger buffer, take ${altBadge} (${alternative.label}), leaving at ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} and arriving at ${alternative.arriveTimeDisplay} with ${alternative.spareMins >= 0 ? `${alternative.spareMins} spare minutes` : `${Math.abs(alternative.spareMins)} minutes late`}.`
     : '';
-  return `${riskSentence}${crowdSentence}${altSentence}`;
+  return `${riskSentence}${transferInfo}${crowdSentence}${summarySentence}${altSentence}`;
 }
 
 function scoreComfort(params: {
@@ -360,6 +397,8 @@ function scoreComfort(params: {
   comfort: ComfortPreferences;
   network: ServiceNetworkBadge;
   transferCount?: number;
+  totalTripMins?: number;
+  fareInr?: number;
 }): { comfortScore: number; comfortNotes: string[] } {
   const {
     risk,
@@ -375,6 +414,8 @@ function scoreComfort(params: {
     comfort,
     network,
     transferCount = 0,
+    totalTripMins = 30,
+    fareInr = 15,
   } = params;
 
   let comfortScore = 100;
@@ -384,13 +425,20 @@ function scoreComfort(params: {
   else if (risk === 'tight') comfortScore -= 15;
   else comfortScore += 15;
 
-  if (network === 'BRTS + AMTS') {
-    comfortScore -= transferCount * 5;
+  if (network === 'METRO') {
+    comfortScore += 10; // fast grade-separated punctuality
   }
+  if (network === 'Multi-Modal' || network === 'BRTS + AMTS') {
+    comfortScore -= transferCount * 4;
+  }
+
+  // Reward faster total door-to-door trips & lower fares mildly
+  comfortScore -= totalTripMins * 0.25;
+  comfortScore -= fareInr * 0.15;
 
   if (comfort.lessWalking) {
     comfortScore -= walkToStationMins * 4;
-    comfortNotes.push(`${walkToStationMins} min entrance walk`);
+    comfortNotes.push(`${walkToStationMins} min total walk`);
   }
   if (comfort.noStairs) {
     if (hasStairsOnlyBridge && !hasElevator) {
@@ -398,10 +446,10 @@ function scoreComfort(params: {
       comfortNotes.push(`Warning: ${stationName} bridge uses stairs`);
     } else {
       comfortScore += 18;
-      comfortNotes.push('Step-free ramp access');
+      comfortNotes.push('Step-free ramp/lift access');
     }
     if (!isLowFloor) comfortScore -= 25;
-    else comfortNotes.push('Low-floor bus');
+    else comfortNotes.push(network === 'METRO' ? 'Level Metro boarding' : 'Low-floor bus');
   }
   if (comfort.preferAC) {
     if (isAC) {
@@ -416,21 +464,21 @@ function scoreComfort(params: {
     if (forecast.status === 'available' && (forecast.chancePercent ?? 0) >= 35) {
       comfortScore -= 25;
       comfortNotes.push(`Crowding risk: ${forecast.chancePercent}%`);
-    } else if (isExpress) {
+    } else if (isExpress || network === 'METRO') {
       comfortScore += 8;
-      comfortNotes.push('Faster express ride');
+      comfortNotes.push(network === 'METRO' ? 'Metro rapid service' : 'Faster express ride');
     } else {
       comfortScore += 12;
       comfortNotes.push(network === 'AMTS' ? 'AMTS city service' : 'Regular service');
     }
   }
 
-  comfortScore -= Math.max(0, spareMins - 15) * 0.4;
+  comfortScore -= Math.max(0, spareMins - 15) * 0.35;
   return { comfortScore, comfortNotes };
 }
 
 function getRouteSegmentInfo(
-  route: (typeof ROUTES)[number],
+  route: MultimodalRoute,
   fromStopId: string,
   toStopId: string,
 ): { travelMins: number; stopsCount: number; fareInr: number } | null {
@@ -449,7 +497,7 @@ function getRouteSegmentInfo(
 }
 
 function getRouteDeparturesNear(
-  route: (typeof ROUTES)[number],
+  route: MultimodalRoute,
   targetBoardMin: number,
   targetBoardMax: number,
 ): number[] {
@@ -469,20 +517,268 @@ function getRouteDeparturesNear(
   return deps;
 }
 
-function getWalkTransferBetween(aStopId: string, bStopId: string): number | null {
-  if (aStopId === bStopId) return 0;
-  for (const wt of WALK_TRANSFERS) {
+function getWalkTransferDetails(aStopId: string, bStopId: string): { walkMins: number; distanceMeters: number } | null {
+  if (aStopId === bStopId) return { walkMins: 0, distanceMeters: 0 };
+  for (const wt of ALL_WALK_TRANSFERS) {
     if (
       (wt.fromStopId === aStopId && wt.toStopId === bStopId) ||
       (wt.fromStopId === bStopId && wt.toStopId === aStopId)
     ) {
-      return wt.walkMins;
+      return { walkMins: wt.walkMins, distanceMeters: wt.distanceMeters };
     }
   }
   return null;
 }
 
-/** Find and deterministically rank BRTS, AMTS, and Combined BRTS+AMTS bus options */
+interface TransitChainCandidate {
+  legs: Array<{
+    route: MultimodalRoute;
+    fromId: string;
+    toId: string;
+    boardMin: number;
+    arriveMin: number;
+    travelMins: number;
+    fareInr: number;
+    stopsCount: number;
+  }>;
+  transfers: Array<{
+    fromStopId: string;
+    toStopId: string;
+    fromMode: 'BRTS' | 'AMTS' | 'METRO';
+    toMode: 'BRTS' | 'AMTS' | 'METRO';
+    walkMins: number;
+    distanceMeters: number;
+    waitMins: number;
+  }>;
+  spareMins: number;
+}
+
+function buildMultiModalOptionFromChain(params: {
+  chain: TransitChainCandidate;
+  fromStopId: string;
+  toStopId: string;
+  fromNameRaw: string;
+  toNameRaw: string;
+  fromHasStairsOnlyBridge: boolean;
+  fromHasElevator: boolean;
+  direction: 'south' | 'north';
+  initialAccessWalkMins: number;
+  finalExitWalkMins: number;
+  crowdReports: CrowdReport[];
+  comfort: ComfortPreferences;
+}): BusOption {
+  const {
+    chain,
+    fromStopId,
+    toStopId,
+    fromNameRaw,
+    toNameRaw,
+    fromHasStairsOnlyBridge,
+    fromHasElevator,
+    direction,
+    initialAccessWalkMins,
+    finalExitWalkMins,
+    crowdReports,
+    comfort,
+  } = params;
+
+  const firstLeg = chain.legs[0];
+  const lastLeg = chain.legs[chain.legs.length - 1];
+  const leaveByMins = firstLeg.boardMin - initialAccessWalkMins - 2;
+  const finalArriveMins = lastLeg.arriveMin + finalExitWalkMins;
+  const leave12 = formatMinsTo12hParts(leaveByMins);
+
+  const builtLegs: BusRouteLeg[] = [];
+  const transferPoints: TransferPoint[] = [];
+
+  if (initialAccessWalkMins > 0) {
+    const startHubName = getStopLabel(firstLeg.fromId);
+    builtLegs.push({
+      network: 'WALK',
+      routeCode: 'Walk',
+      routeName: `Walk to ${startHubName}`,
+      fromStopId,
+      toStopId: firstLeg.fromId,
+      fromStopName: fromNameRaw,
+      toStopName: startHubName,
+      boardTimeDisplay: leave12.full,
+      arriveTimeDisplay: formatMinsTo12hParts(firstLeg.boardMin - 2).full,
+      travelMins: initialAccessWalkMins,
+      fareInr: 0,
+      isAC: false,
+      distanceMeters: Math.round(initialAccessWalkMins * 75),
+    });
+  }
+
+  let totalWalkMins = initialAccessWalkMins + finalExitWalkMins;
+  let totalFare = 0;
+  let totalStops = 0;
+  const fareParts: string[] = [];
+
+  chain.legs.forEach((leg, idx) => {
+    totalFare += leg.fareInr;
+    totalStops += leg.stopsCount;
+    fareParts.push(`${formatModeName(leg.route.network)} ₹${leg.fareInr}`);
+    const tr = chain.transfers[idx];
+
+    builtLegs.push({
+      network: leg.route.network,
+      routeCode: leg.route.code,
+      routeName: leg.route.name,
+      fromStopId: leg.fromId,
+      toStopId: leg.toId,
+      fromStopName: getStopLabel(leg.fromId),
+      toStopName: getStopLabel(leg.toId),
+      boardTimeDisplay: formatMinsTo12hParts(leg.boardMin).full,
+      arriveTimeDisplay: formatMinsTo12hParts(leg.arriveMin).full,
+      travelMins: leg.travelMins,
+      fareInr: leg.fareInr,
+      isAC: leg.route.isAC,
+      transferWalkMins: tr?.walkMins,
+      transferWaitMins: tr?.waitMins,
+    });
+
+    if (tr) {
+      totalWalkMins += tr.walkMins;
+      const fromHubName = getStopLabel(tr.fromStopId);
+      const toHubName = getStopLabel(tr.toStopId);
+      const sameHub = tr.fromStopId === tr.toStopId;
+      const instruction = sameHub
+        ? `Switch ${formatModeName(tr.fromMode)} → ${formatModeName(tr.toMode)} inside ${fromHubName} (${tr.waitMins}m wait)`
+        : `Walk ${tr.walkMins}m (${tr.distanceMeters}m) from ${fromHubName} to ${toHubName} (${tr.waitMins}m wait)`;
+
+      transferPoints.push({
+        stopId: tr.fromStopId,
+        stopName: fromHubName,
+        toStopId: sameHub ? undefined : tr.toStopId,
+        toStopName: sameHub ? undefined : toHubName,
+        fromMode: tr.fromMode,
+        toMode: tr.toMode,
+        walkMins: tr.walkMins,
+        waitMins: tr.waitMins,
+        distanceMeters: tr.distanceMeters,
+        instruction,
+      });
+
+      if (tr.walkMins > 0) {
+        builtLegs.push({
+          network: 'WALK',
+          routeCode: 'Transfer Walk',
+          routeName: `Walk to ${toHubName}`,
+          fromStopId: tr.fromStopId,
+          toStopId: tr.toStopId,
+          fromStopName: fromHubName,
+          toStopName: toHubName,
+          boardTimeDisplay: formatMinsTo12hParts(leg.arriveMin).full,
+          arriveTimeDisplay: formatMinsTo12hParts(leg.arriveMin + tr.walkMins).full,
+          travelMins: tr.walkMins,
+          fareInr: 0,
+          isAC: false,
+          distanceMeters: tr.distanceMeters,
+        });
+      }
+    }
+  });
+
+  if (finalExitWalkMins > 0) {
+    const endHubName = getStopLabel(lastLeg.toId);
+    builtLegs.push({
+      network: 'WALK',
+      routeCode: 'Walk',
+      routeName: `Walk to ${toNameRaw}`,
+      fromStopId: lastLeg.toId,
+      toStopId,
+      fromStopName: endHubName,
+      toStopName: toNameRaw,
+      boardTimeDisplay: formatMinsTo12hParts(lastLeg.arriveMin).full,
+      arriveTimeDisplay: formatMinsTo12hParts(finalArriveMins).full,
+      travelMins: finalExitWalkMins,
+      fareInr: 0,
+      isAC: false,
+      distanceMeters: Math.round(finalExitWalkMins * 75),
+    });
+  }
+
+  const orderedUniqueModes: TransportMode[] = [];
+  for (const l of builtLegs) {
+    if (!orderedUniqueModes.includes(l.network)) orderedUniqueModes.push(l.network);
+  }
+  const modeComboLabel = orderedUniqueModes.map(formatModeName).join(' + ');
+  const totalTripMins = Math.max(5, finalArriveMins - leaveByMins);
+  const { risk, riskLabel } = computeRisk(chain.spareMins);
+  const boardHour = Math.floor((((firstLeg.boardMin % 1440) + 1440) % 1440) / 60);
+  const forecast = computeLeftBehindForecast(fromStopId, boardHour, crowdReports);
+  const combinedAC = chain.legs.every((l) => l.route.isAC);
+  const combinedLowFloor = chain.legs.every((l) => l.route.isLowFloor);
+
+  const { comfortScore, comfortNotes } = scoreComfort({
+    risk,
+    spareMins: chain.spareMins,
+    walkToStationMins: totalWalkMins,
+    hasStairsOnlyBridge: fromHasStairsOnlyBridge,
+    hasElevator: fromHasElevator,
+    stationName: fromNameRaw,
+    isAC: combinedAC,
+    isLowFloor: combinedLowFloor,
+    isExpress: chain.legs.some((l) => l.route.network === 'METRO'),
+    forecast,
+    comfort,
+    network: 'Multi-Modal',
+    transferCount: transferPoints.length,
+    totalTripMins,
+    fareInr: totalFare,
+  });
+
+  // Slightly reward smart Metro + Bus combos with fast travel times
+  const hasMetro = chain.legs.some((l) => l.route.network === 'METRO');
+  const adjustedScore = comfortScore + (hasMetro ? 6 : 0);
+
+  const routeSignature = chain.legs
+    .map((l) => `${l.route.network === 'METRO' ? 'Metro' : l.route.network} ${l.route.code}`)
+    .join(' + ');
+  const hubSummary = transferPoints.map((tp) => tp.stopName).join(' & ');
+
+  return {
+    tripId: `mm_${chain.legs.map((l) => `${l.route.id}_${l.fromId}`).join('__')}_${firstLeg.boardMin}`,
+    network: 'Multi-Modal',
+    modeComboLabel,
+    modesUsed: orderedUniqueModes,
+    routeCode: routeSignature,
+    label: transferPoints.length === 1 ? `Transfer at ${hubSummary}` : `${transferPoints.length} transfers (${hubSummary})`,
+    direction,
+    fromStopId,
+    toStopId,
+    walkToStationMins: initialAccessWalkMins,
+    totalWalkMins,
+    leaveByTime: formatMinsTo24h(leaveByMins),
+    leaveByDisplay: leave12.time,
+    leaveByPeriod: leave12.period,
+    boardTimeDisplay: formatMinsTo12hParts(firstLeg.boardMin).full,
+    arriveTimeDisplay: formatMinsTo12hParts(finalArriveMins).full,
+    boardMins: firstLeg.boardMin,
+    arriveMins: finalArriveMins,
+    travelMins: lastLeg.arriveMin - firstLeg.boardMin,
+    totalTripMins,
+    delayMins: chain.legs.some((l) => l.route.network === 'AMTS') ? 3 : 0,
+    fareInr: totalFare,
+    fareBreakdown: `${fareParts.join(' + ')} = ₹${totalFare}`,
+    stopsCount: totalStops,
+    isAC: combinedAC,
+    isLowFloor: combinedLowFloor,
+    isExpress: hasMetro,
+    spareMins: chain.spareMins,
+    risk,
+    riskLabel,
+    forecast,
+    comfortScore: adjustedScore,
+    comfortNotes: [...comfortNotes, `Via ${hubSummary}`],
+    legs: builtLegs,
+    transferPoints,
+    transferSummary: transferPoints.map((tp) => tp.instruction).join(' · '),
+  };
+}
+
+/** Find and deterministically rank BRTS, AMTS, Metro, Walk & Multi-Modal combinations */
 export function planNextBusOptions(params: {
   fromStopId: string;
   toStopId: string;
@@ -509,7 +805,8 @@ export function planNextBusOptions(params: {
 
   const brtsOptions: BusOption[] = [];
   const amtsOptions: BusOption[] = [];
-  const combinedOptions: BusOption[] = [];
+  const metroOptions: BusOption[] = [];
+  const multiModalOptions: BusOption[] = [];
 
   // 1) Sample BRTS Trunk Timetable options (honoring live Admin delays & active toggles)
   for (const trip of timetable) {
@@ -536,6 +833,7 @@ export function planNextBusOptions(params: {
     const fareInr = computeFare(fromStopId, toStopId, trip.isAC);
     const boardHour = Math.floor((((boardMins % 1440) + 1440) % 1440) / 60);
     const forecast = computeLeftBehindForecast(fromStopId, boardHour, crowdReports);
+    const totalTripMins = travelMins + walkToStationMins + 2;
 
     const { comfortScore, comfortNotes } = scoreComfort({
       risk,
@@ -550,17 +848,21 @@ export function planNextBusOptions(params: {
       forecast,
       comfort,
       network: 'BRTS',
+      totalTripMins,
+      fareInr,
     });
 
     brtsOptions.push({
       tripId: trip.id,
       network: 'BRTS',
+      modesUsed: walkToStationMins > 0 ? ['WALK', 'BRTS'] : ['BRTS'],
       routeCode: trip.routeCode,
       label: trip.label,
       direction,
       fromStopId,
       toStopId,
       walkToStationMins,
+      totalWalkMins: walkToStationMins,
       leaveByTime: formatMinsTo24h(leaveByMins),
       leaveByDisplay: leave12.time,
       leaveByPeriod: leave12.period,
@@ -569,9 +871,10 @@ export function planNextBusOptions(params: {
       boardMins,
       arriveMins,
       travelMins,
-      totalTripMins: travelMins + walkToStationMins + 2,
+      totalTripMins,
       delayMins: trip.delayMins,
       fareInr,
+      fareBreakdown: `BRTS ₹${fareInr}`,
       stopsCount,
       isAC: trip.isAC,
       isLowFloor: trip.isLowFloor,
@@ -585,14 +888,81 @@ export function planNextBusOptions(params: {
     });
   }
 
-  // 2) Direct AMTS + named BRTS network routes from transitData.ts
+  // 1b) Direct Walk-Only recommendation if short distance (<= 1.1 km / <= 13 mins)
+  let walkDirectOpt: BusOption | undefined;
+  if (approxKm <= 1.1) {
+    const walkMins = Math.max(4, Math.round(approxKm * 12));
+    const leaveByMins = arriveByMins - walkMins - 10;
+    const arriveMins = leaveByMins + walkMins;
+    const spareMins = arriveByMins - arriveMins;
+    const leave12 = formatMinsTo12hParts(leaveByMins);
+    const { risk, riskLabel } = computeRisk(spareMins);
+    const forecast = computeLeftBehindForecast(fromStopId, Math.floor(leaveByMins / 60), crowdReports);
+    walkDirectOpt = {
+      tripId: `walk_direct_${fromStopId}_${toStopId}`,
+      network: 'Multi-Modal',
+      modeComboLabel: 'Walk Direct',
+      modesUsed: ['WALK'],
+      routeCode: 'Walk',
+      label: `Walk direct (${(approxKm * 1000).toFixed(0)}m footpath)`,
+      direction,
+      fromStopId,
+      toStopId,
+      walkToStationMins: walkMins,
+      totalWalkMins: walkMins,
+      leaveByTime: formatMinsTo24h(leaveByMins),
+      leaveByDisplay: leave12.time,
+      leaveByPeriod: leave12.period,
+      boardTimeDisplay: leave12.full,
+      arriveTimeDisplay: formatMinsTo12hParts(arriveMins).full,
+      boardMins: leaveByMins,
+      arriveMins,
+      travelMins: walkMins,
+      totalTripMins: walkMins,
+      delayMins: 0,
+      fareInr: 0,
+      fareBreakdown: 'Walk ₹0',
+      stopsCount: 0,
+      isAC: false,
+      isLowFloor: true,
+      isExpress: false,
+      spareMins,
+      risk,
+      riskLabel,
+      forecast,
+      comfortScore: comfort.lessWalking ? 55 : 114,
+      comfortNotes: ['Zero fare · Direct footpath'],
+      legs: [
+        {
+          network: 'WALK',
+          routeCode: 'Walk',
+          routeName: 'Direct Pedestrian Route',
+          fromStopId,
+          toStopId,
+          fromStopName: from.name,
+          toStopName: to.name,
+          boardTimeDisplay: leave12.full,
+          arriveTimeDisplay: formatMinsTo12hParts(arriveMins).full,
+          travelMins: walkMins,
+          fareInr: 0,
+          isAC: false,
+          distanceMeters: Math.round(approxKm * 1000),
+        },
+      ],
+      transferPoints: [],
+    };
+    multiModalOptions.push(walkDirectOpt);
+  }
+
+  // 2) Direct BRTS, AMTS, and Metro network routes + Multi-Modal combinations
   const tFrom = resolveTransitStop(fromStopId);
   const tTo = resolveTransitStop(toStopId);
 
   if (tFrom && tTo && tFrom.stopId !== tTo.stopId) {
     const accessWalkMins = walkToStationMins + tFrom.extraWalkMins;
 
-    for (const route of ROUTES) {
+    // 2b) Direct AMTS, Metro & cross-city BRTS routes
+    for (const route of ALL_MULTIMODAL_ROUTES) {
       const seg = getRouteSegmentInfo(route, tFrom.stopId, tTo.stopId);
       if (!seg) continue;
 
@@ -601,11 +971,10 @@ export function planNextBusOptions(params: {
       const deps = getRouteDeparturesNear(route, desiredMinBoard, desiredMaxBoard);
       if (deps.length === 0) continue;
 
-      // Pick the single departure with best buffer closest to target (prefer ~10-18m spare)
       let bestBoard = deps[0];
       let bestDelta = Infinity;
       for (const d of deps) {
-        const spare = arriveByMins - (d + seg.travelMins);
+        const spare = arriveByMins - (d + seg.travelMins + tTo.extraWalkMins);
         const penalty = spare < 0 ? Math.abs(spare) * 4 + 40 : Math.abs(spare - 14);
         if (penalty < bestDelta) {
           bestDelta = penalty;
@@ -623,31 +992,37 @@ export function planNextBusOptions(params: {
       const { risk, riskLabel } = computeRisk(spareMins);
       const boardHour = Math.floor((((boardMins % 1440) + 1440) % 1440) / 60);
       const forecast = computeLeftBehindForecast(fromStopId, boardHour, crowdReports);
+      const totalWalkMins = accessWalkMins + tTo.extraWalkMins;
+      const totalTripMins = Math.max(4, arriveMins - leaveByMins);
 
       const { comfortScore, comfortNotes } = scoreComfort({
         risk,
         spareMins,
-        walkToStationMins: accessWalkMins,
+        walkToStationMins: totalWalkMins,
         hasStairsOnlyBridge: from.hasStairsOnlyBridge,
         hasElevator: from.hasElevator,
         stationName: from.name,
         isAC: route.isAC,
         isLowFloor: route.isLowFloor,
-        isExpress: route.network === 'BRTS',
+        isExpress: route.network === 'BRTS' || route.network === 'METRO',
         forecast,
         comfort,
         network: route.network,
+        totalTripMins,
+        fareInr: seg.fareInr,
       });
 
       const entry: BusOption = {
         tripId: `net_${route.id}_${boardMins}`,
         network: route.network,
+        modesUsed: totalWalkMins > 0 ? ['WALK', route.network] : [route.network],
         routeCode: route.code,
         label: route.name,
         direction,
         fromStopId,
         toStopId,
         walkToStationMins: accessWalkMins,
+        totalWalkMins,
         leaveByTime: formatMinsTo24h(leaveByMins),
         leaveByDisplay: leave12.time,
         leaveByPeriod: leave12.period,
@@ -656,13 +1031,14 @@ export function planNextBusOptions(params: {
         boardMins,
         arriveMins,
         travelMins: seg.travelMins,
-        totalTripMins: seg.travelMins + accessWalkMins + tTo.extraWalkMins + 2,
+        totalTripMins,
         delayMins: route.network === 'AMTS' ? 3 : 0,
         fareInr: seg.fareInr,
+        fareBreakdown: `${formatModeName(route.network)} ₹${seg.fareInr}`,
         stopsCount: seg.stopsCount,
         isAC: route.isAC,
         isLowFloor: route.isLowFloor,
-        isExpress: route.network === 'BRTS',
+        isExpress: route.network === 'BRTS' || route.network === 'METRO',
         spareMins,
         risk,
         riskLabel,
@@ -672,32 +1048,34 @@ export function planNextBusOptions(params: {
       };
 
       if (route.network === 'AMTS') amtsOptions.push(entry);
+      else if (route.network === 'METRO') metroOptions.push(entry);
       else if (route.code !== '1') brtsOptions.push(entry);
     }
 
-    // 3) Combined BRTS + AMTS Multimodal Routes (best 2-leg combination mixing BRTS & AMTS)
-    for (const r1 of ROUTES) {
-      const idx1Start = r1.stops.findIndex((s) => s.stopId === tFrom.stopId);
-      if (idx1Start === -1) continue;
+    // 3) 2-Leg Multi-Modal Combinations (BRTS + Metro, AMTS + Metro, BRTS + AMTS, Metro Red + Blue + Walk)
+    for (const r1 of ALL_MULTIMODAL_ROUTES) {
+      if (r1.stops.findIndex((s) => s.stopId === tFrom.stopId) === -1) continue;
 
-      for (const r2 of ROUTES) {
-        if (r1.network === r2.network) continue; // enforce mixed BRTS + AMTS combination
-        const idx2End = r2.stops.findIndex((s) => s.stopId === tTo.stopId);
-        if (idx2End === -1) continue;
+      for (const r2 of ALL_MULTIMODAL_ROUTES) {
+        if (r1.id === r2.id) continue;
+        if (r2.stops.findIndex((s) => s.stopId === tTo.stopId) === -1) continue;
+        // Encourage true multi-modal mixes (different networks, or Red <-> Blue Metro interchange)
+        const isMetroInterchange = r1.network === 'METRO' && r2.network === 'METRO';
+        if (r1.network === r2.network && !isMetroInterchange) continue;
 
         for (const s1 of r1.stops) {
           if (s1.stopId === tFrom.stopId || s1.stopId === tTo.stopId) continue;
           for (const s2 of r2.stops) {
             if (s2.stopId === tFrom.stopId || s2.stopId === tTo.stopId) continue;
-            const walkTransfer = getWalkTransferBetween(s1.stopId, s2.stopId);
-            if (walkTransfer === null) continue;
+            const walkInfo = getWalkTransferDetails(s1.stopId, s2.stopId);
+            if (!walkInfo) continue;
 
             const seg1 = getRouteSegmentInfo(r1, tFrom.stopId, s1.stopId);
             const seg2 = getRouteSegmentInfo(r2, s2.stopId, tTo.stopId);
             if (!seg1 || !seg2) continue;
 
             const transferWait = 4;
-            const totalBusSpan = seg1.travelMins + walkTransfer + transferWait + seg2.travelMins;
+            const totalBusSpan = seg1.travelMins + walkInfo.walkMins + transferWait + seg2.travelMins;
             if (totalBusSpan > 85) continue;
 
             const deps1 = getRouteDeparturesNear(
@@ -707,147 +1085,206 @@ export function planNextBusOptions(params: {
             );
             if (deps1.length === 0) continue;
 
-            // Evaluate closest departure of r1 and matching r2 departure after transfer
-            let chosenCombo: { board1: number; arrive1: number; board2: number; arrive2: number; spare: number } | null = null;
+            let bestChain: TransitChainCandidate | null = null;
             let bestComboScore = Infinity;
 
             for (const d1 of deps1) {
               const a1 = d1 + seg1.travelMins;
-              const minB2 = a1 + walkTransfer + 3;
+              const minB2 = a1 + walkInfo.walkMins + 3;
               const deps2 = getRouteDeparturesNear(r2, minB2, minB2 + 22);
               if (deps2.length === 0) continue;
               const b2 = deps2[0];
-              const a2 = b2 + seg2.travelMins + tTo.extraWalkMins;
-              const spare = arriveByMins - a2;
+              const a2 = b2 + seg2.travelMins;
+              const spare = arriveByMins - (a2 + tTo.extraWalkMins);
               if (spare < -20 || spare > 55) continue;
+              const wait2 = Math.max(3, b2 - a1 - walkInfo.walkMins);
               const penalty = (spare < 0 ? Math.abs(spare) * 4 + 40 : Math.abs(spare - 12)) + (b2 - a1);
               if (penalty < bestComboScore) {
                 bestComboScore = penalty;
-                chosenCombo = { board1: d1, arrive1: a1, board2: b2, arrive2: a2, spare };
+                bestChain = {
+                  legs: [
+                    { route: r1, fromId: tFrom.stopId, toId: s1.stopId, boardMin: d1, arriveMin: a1, ...seg1 },
+                    { route: r2, fromId: s2.stopId, toId: tTo.stopId, boardMin: b2, arriveMin: a2, ...seg2 },
+                  ],
+                  transfers: [
+                    {
+                      fromStopId: s1.stopId,
+                      toStopId: s2.stopId,
+                      fromMode: r1.network,
+                      toMode: r2.network,
+                      walkMins: walkInfo.walkMins,
+                      distanceMeters: walkInfo.distanceMeters,
+                      waitMins: wait2,
+                    },
+                  ],
+                  spareMins: spare,
+                };
               }
             }
 
-            if (!chosenCombo) continue;
+            if (!bestChain) continue;
+            multiModalOptions.push(
+              buildMultiModalOptionFromChain({
+                chain: bestChain,
+                fromStopId,
+                toStopId,
+                fromNameRaw: from.name,
+                toNameRaw: to.name,
+                fromHasStairsOnlyBridge: from.hasStairsOnlyBridge,
+                fromHasElevator: from.hasElevator,
+                direction,
+                initialAccessWalkMins: accessWalkMins,
+                finalExitWalkMins: tTo.extraWalkMins,
+                crowdReports,
+                comfort,
+              }),
+            );
+          }
+        }
+      }
+    }
 
-            const fromName1 = STOP_MAP[tFrom.stopId]?.name || from.name;
-            const hubName1 = STOP_MAP[s1.stopId]?.name || s1.stopId;
-            const hubName2 = STOP_MAP[s2.stopId]?.name || s2.stopId;
-            const toName2 = STOP_MAP[tTo.stopId]?.name || to.name;
+    // 4) 3-Leg Multi-Modal Combinations via Major Metro/Bus Hubs (e.g., AMTS -> Metro -> BRTS + Walk)
+    const middleCandidates = ALL_MULTIMODAL_ROUTES.filter((r) =>
+      r.network === 'METRO' || r.stops.some((s) => MULTI_HUB_IDS.has(s.stopId)),
+    );
+    let threeLegFound = 0;
+    for (const r1 of ALL_MULTIMODAL_ROUTES) {
+      if (threeLegFound >= 18) break;
+      if (r1.stops.findIndex((s) => s.stopId === tFrom.stopId) === -1) continue;
 
-            const leg1: BusRouteLeg = {
-              network: r1.network,
-              routeCode: r1.code,
-              routeName: r1.name,
-              fromStopName: fromName1,
-              toStopName: hubName1,
-              boardTimeDisplay: formatMinsTo12hParts(chosenCombo.board1).full,
-              arriveTimeDisplay: formatMinsTo12hParts(chosenCombo.arrive1).full,
-              travelMins: seg1.travelMins,
-              fareInr: seg1.fareInr,
-              isAC: r1.isAC,
-              transferWalkMins: walkTransfer,
-              transferWaitMins: Math.max(3, chosenCombo.board2 - chosenCombo.arrive1 - walkTransfer),
-            };
-            const leg2: BusRouteLeg = {
-              network: r2.network,
-              routeCode: r2.code,
-              routeName: r2.name,
-              fromStopName: hubName2,
-              toStopName: toName2,
-              boardTimeDisplay: formatMinsTo12hParts(chosenCombo.board2).full,
-              arriveTimeDisplay: formatMinsTo12hParts(chosenCombo.arrive2).full,
-              travelMins: seg2.travelMins,
-              fareInr: seg2.fareInr,
-              isAC: r2.isAC,
-            };
+      for (const r2 of middleCandidates) {
+        if (threeLegFound >= 18) break;
+        if (r2.id === r1.id) continue;
 
-            const leaveByMins = chosenCombo.board1 - accessWalkMins - 2;
-            const leave12 = formatMinsTo12hParts(leaveByMins);
-            const { risk, riskLabel } = computeRisk(chosenCombo.spare);
-            const boardHour = Math.floor((((chosenCombo.board1 % 1440) + 1440) % 1440) / 60);
-            const forecast = computeLeftBehindForecast(fromStopId, boardHour, crowdReports);
-            const combinedAC = r1.isAC && r2.isAC;
-            const combinedLowFloor = r1.isLowFloor && r2.isLowFloor;
+        for (const r3 of ALL_MULTIMODAL_ROUTES) {
+          if (threeLegFound >= 18) break;
+          if (r3.id === r2.id || r3.id === r1.id) continue;
+          const distinctModes = new Set([r1.network, r2.network, r3.network]);
+          if (distinctModes.size < 2) continue;
+          if (r3.stops.findIndex((s) => s.stopId === tTo.stopId) === -1) continue;
 
-            const { comfortScore, comfortNotes } = scoreComfort({
-              risk,
-              spareMins: chosenCombo.spare,
-              walkToStationMins: accessWalkMins + walkTransfer,
-              hasStairsOnlyBridge: from.hasStairsOnlyBridge,
-              hasElevator: from.hasElevator,
-              stationName: from.name,
-              isAC: combinedAC,
-              isLowFloor: combinedLowFloor,
-              isExpress: false,
-              forecast,
-              comfort,
-              network: 'BRTS + AMTS',
-              transferCount: 1,
-            });
+          // Connect r1 -> r2 at a hub
+          const h1 = r1.stops.find((s) =>
+            s.stopId !== tFrom.stopId &&
+            MULTI_HUB_IDS.has(s.stopId) &&
+            r2.stops.some((x) => x.stopId === s.stopId),
+          );
+          if (!h1) continue;
+          // Connect r2 -> r3 at another hub
+          const h2 = r2.stops.find((s) =>
+            s.stopId !== h1.stopId &&
+            s.stopId !== tTo.stopId &&
+            MULTI_HUB_IDS.has(s.stopId) &&
+            r3.stops.some((x) => x.stopId === s.stopId),
+          );
+          if (!h2) continue;
 
-            const transferLabel =
-              s1.stopId === s2.stopId
-                ? `${hubName1} (${leg1.transferWaitMins}m wait)`
-                : `${hubName1} → ${hubName2} (${walkTransfer}m walk)`;
+          const seg1 = getRouteSegmentInfo(r1, tFrom.stopId, h1.stopId);
+          const seg2 = getRouteSegmentInfo(r2, h1.stopId, h2.stopId);
+          const seg3 = getRouteSegmentInfo(r3, h2.stopId, tTo.stopId);
+          if (!seg1 || !seg2 || !seg3) continue;
 
-            combinedOptions.push({
-              tripId: `combo_${r1.id}_${r2.id}_${s1.stopId}_${chosenCombo.board1}`,
-              network: 'BRTS + AMTS',
-              routeCode: `${r1.network} ${r1.code} + ${r2.network} ${r2.code}`,
-              label: `Transfer at ${hubName1}`,
-              direction,
-              fromStopId,
-              toStopId,
-              walkToStationMins: accessWalkMins + walkTransfer,
-              leaveByTime: formatMinsTo24h(leaveByMins),
-              leaveByDisplay: leave12.time,
-              leaveByPeriod: leave12.period,
-              boardTimeDisplay: leg1.boardTimeDisplay,
-              arriveTimeDisplay: leg2.arriveTimeDisplay,
-              boardMins: chosenCombo.board1,
-              arriveMins: chosenCombo.arrive2,
-              travelMins: chosenCombo.arrive2 - chosenCombo.board1,
-              totalTripMins: chosenCombo.arrive2 - leaveByMins,
-              delayMins: 3,
-              fareInr: seg1.fareInr + seg2.fareInr,
-              stopsCount: seg1.stopsCount + seg2.stopsCount,
-              isAC: combinedAC,
-              isLowFloor: combinedLowFloor,
-              isExpress: false,
-              spareMins: chosenCombo.spare,
-              risk,
-              riskLabel,
-              forecast,
-              comfortScore,
-              comfortNotes: [...comfortNotes, `Switch at ${transferLabel}`],
-              legs: [leg1, leg2],
-              transferSummary: transferLabel,
-            });
+          const approxSpan = seg1.travelMins + seg2.travelMins + seg3.travelMins + 10;
+          if (approxSpan > 92) continue;
+
+          const deps1 = getRouteDeparturesNear(r1, arriveByMins - 55 - approxSpan, arriveByMins + 15 - approxSpan);
+          if (deps1.length === 0) continue;
+
+          for (const d1 of deps1.slice(0, 2)) {
+            const a1 = d1 + seg1.travelMins;
+            const deps2 = getRouteDeparturesNear(r2, a1 + 3, a1 + 18);
+            if (deps2.length === 0) continue;
+            const b2 = deps2[0];
+            const a2 = b2 + seg2.travelMins;
+            const deps3 = getRouteDeparturesNear(r3, a2 + 3, a2 + 18);
+            if (deps3.length === 0) continue;
+            const b3 = deps3[0];
+            const a3 = b3 + seg3.travelMins;
+            const spare = arriveByMins - (a3 + tTo.extraWalkMins);
+            if (spare < -15 || spare > 55) continue;
+
+            multiModalOptions.push(
+              buildMultiModalOptionFromChain({
+                chain: {
+                  legs: [
+                    { route: r1, fromId: tFrom.stopId, toId: h1.stopId, boardMin: d1, arriveMin: a1, ...seg1 },
+                    { route: r2, fromId: h1.stopId, toId: h2.stopId, boardMin: b2, arriveMin: a2, ...seg2 },
+                    { route: r3, fromId: h2.stopId, toId: tTo.stopId, boardMin: b3, arriveMin: a3, ...seg3 },
+                  ],
+                  transfers: [
+                    {
+                      fromStopId: h1.stopId,
+                      toStopId: h1.stopId,
+                      fromMode: r1.network,
+                      toMode: r2.network,
+                      walkMins: 2,
+                      distanceMeters: 140,
+                      waitMins: Math.max(2, b2 - a1 - 2),
+                    },
+                    {
+                      fromStopId: h2.stopId,
+                      toStopId: h2.stopId,
+                      fromMode: r2.network,
+                      toMode: r3.network,
+                      walkMins: 2,
+                      distanceMeters: 140,
+                      waitMins: Math.max(2, b3 - a2 - 2),
+                    },
+                  ],
+                  spareMins: spare,
+                },
+                fromStopId,
+                toStopId,
+                fromNameRaw: from.name,
+                toNameRaw: to.name,
+                fromHasStairsOnlyBridge: from.hasStairsOnlyBridge,
+                fromHasElevator: from.hasElevator,
+                direction,
+                initialAccessWalkMins: accessWalkMins,
+                finalExitWalkMins: tTo.extraWalkMins,
+                crowdReports,
+                comfort,
+              }),
+            );
+            threeLegFound += 1;
+            break;
           }
         }
       }
     }
   }
 
-  // Sort each bucket by comfortScore desc, tie-break by safe/closest arrival
   const sortFn = (a: BusOption, b: BusOption) =>
     b.comfortScore - a.comfortScore || b.spareMins - a.spareMins;
   brtsOptions.sort(sortFn);
   amtsOptions.sort(sortFn);
-  combinedOptions.sort(sortFn);
+  metroOptions.sort(sortFn);
+  multiModalOptions.sort(sortFn);
 
-  // Deduplicate combined options by route pair
-  const uniqueCombined: BusOption[] = [];
-  const seenComboCodes = new Set<string>();
-  for (const c of combinedOptions) {
-    if (seenComboCodes.has(c.routeCode)) continue;
-    seenComboCodes.add(c.routeCode);
-    uniqueCombined.push(c);
-    if (uniqueCombined.length >= 2) break;
+  // Deduplicate Multi-Modal candidates by route combination signature, favoring Metro + Bus variety
+  const uniqueMultiModal: BusOption[] = [];
+  const seenCombos = new Set<string>();
+  const bestMetroBus = multiModalOptions.find((m) => m.modesUsed?.includes('METRO'));
+  if (bestMetroBus) {
+    seenCombos.add(bestMetroBus.routeCode);
+    uniqueMultiModal.push(bestMetroBus);
+  }
+  for (const m of multiModalOptions) {
+    if (seenCombos.has(m.routeCode)) continue;
+    seenCombos.add(m.routeCode);
+    uniqueMultiModal.push(m);
+    if (uniqueMultiModal.length >= 4) break;
   }
 
-  // Merge all candidates and ensure riders see BRTS, AMTS, and Best Combined BRTS+AMTS
-  const merged = [...brtsOptions, ...amtsOptions, ...uniqueCombined].sort(sortFn);
+  if (uniqueMultiModal.length > 0) {
+    uniqueMultiModal.sort(sortFn);
+    const firstComboIdx = uniqueMultiModal.findIndex((m) => (m.transferPoints?.length ?? 0) > 0);
+    const bestIdx = firstComboIdx !== -1 ? firstComboIdx : 0;
+    uniqueMultiModal[bestIdx] = { ...uniqueMultiModal[bestIdx], isBestCombo: true };
+  }
+
+  const merged = [...brtsOptions, ...amtsOptions, ...metroOptions, ...uniqueMultiModal].sort(sortFn);
   const picked: BusOption[] = [];
   const pickedIds = new Set<string>();
 
@@ -857,27 +1294,29 @@ export function planNextBusOptions(params: {
     picked.push(opt);
   };
 
-  // Guarantee top direct AMTS and top Combined BRTS+AMTS appear when available
   for (const opt of merged.slice(0, 4)) addPick(opt);
+  addPick(uniqueMultiModal.find((m) => m.isBestCombo) || uniqueMultiModal[0]);
+  addPick(walkDirectOpt);
+  addPick(metroOptions[0]);
   addPick(amtsOptions[0]);
-  addPick(uniqueCombined[0]);
+  addPick(brtsOptions[0]);
   for (const opt of merged) {
-    if (picked.length >= 7) break;
+    if (picked.length >= 9) break;
     addPick(opt);
   }
 
   return picked.sort(sortFn);
 }
 
-/** Upcoming BRTS + AMTS departures from a single station (for Stations page) */
+/** Upcoming BRTS + AMTS + Metro departures from a single station (for Stations page) */
 export function getNextStationDepartures(
   stationId: string,
   timetable: TimetableTrip[],
   referenceTimeHHMM: string,
-  limit = 8,
+  limit = 10,
 ): Array<{
   tripId: string;
-  network: 'BRTS' | 'AMTS';
+  network: 'BRTS' | 'AMTS' | 'METRO';
   routeCode: string;
   label: string;
   directionLabel: string;
@@ -891,7 +1330,7 @@ export function getNextStationDepartures(
   const refMins = parseTimeToMins(referenceTimeHHMM);
   const items: Array<{
     tripId: string;
-    network: 'BRTS' | 'AMTS';
+    network: 'BRTS' | 'AMTS' | 'METRO';
     routeCode: string;
     label: string;
     directionLabel: string;
@@ -931,11 +1370,11 @@ export function getNextStationDepartures(
     });
   }
 
-  // Also include AMTS & cross-city BRTS departures serving this stop
+  // Include AMTS, Metro & cross-city BRTS departures serving this stop
   const resolved = resolveTransitStop(stationId);
   if (resolved) {
-    for (const route of ROUTES) {
-      if (route.id === 'brts_1') continue; // covered by live timetable above
+    for (const route of ALL_MULTIMODAL_ROUTES) {
+      if (route.id === 'brts_1') continue;
       const stopIdx = route.stops.findIndex((s) => s.stopId === resolved.stopId);
       if (stopIdx === -1) continue;
       const offset = route.stops[stopIdx].minutesFromStart;
@@ -944,10 +1383,11 @@ export function getNextStationDepartures(
         const depMins = baseStart + offset;
         const diff = depMins - refMins;
         if (diff < 0 || diff > 90) continue;
-        const destStop =
+        const destId =
           stopIdx < route.stops.length - 1
-            ? STOP_MAP[route.stops[route.stops.length - 1].stopId]?.name
-            : STOP_MAP[route.stops[0].stopId]?.name;
+            ? route.stops[route.stops.length - 1].stopId
+            : route.stops[0].stopId;
+        const destStop = getStopLabel(destId);
         items.push({
           tripId: `st_${route.id}_${depMins}`,
           network: route.network,

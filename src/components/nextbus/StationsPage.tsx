@@ -86,15 +86,15 @@ export function StationsPage({
           </span>
         </div>
         <p className="text-[13px] text-[#4B5563] mt-0.5">
-          Search or select any Ahmedabad BRTS station to check buses, accessibility, and last-mile options.
+          Search or select any Ahmedabad BRTS, AMTS, or Metro hub to check upcoming services, accessibility, and last-mile options.
         </p>
 
         <input
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search station (e.g. ISKCON, Bopal, Kalupur, Naroda...)"
-          aria-label="Search BRTS station"
+          placeholder="Search station (e.g. ISKCON, Old High Court, Kalupur, Gota...)"
+          aria-label="Search transit station"
           className="mt-3 w-full min-h-[44px] px-3 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2] text-[14px] text-[#1C1C1C] placeholder:text-[#6B7280]"
         />
 
@@ -231,10 +231,12 @@ export function StationsPage({
                         className={`px-2 py-0.5 rounded-[3px] font-mono text-[11px] font-bold ${
                           d.network === 'AMTS'
                             ? 'bg-[#F28C28] text-[#12355B]'
-                            : 'bg-[#12355B] text-white'
+                            : d.network === 'METRO'
+                              ? 'bg-[#0F766E] text-white'
+                              : 'bg-[#12355B] text-white'
                         }`}
                       >
-                        {d.network} {d.routeCode}
+                        {d.network === 'METRO' ? `Metro ${d.routeCode}` : `${d.network} ${d.routeCode}`}
                       </span>
                       <span className="text-[14px] font-semibold text-[#1C1C1C]">{d.directionLabel}</span>
                     </div>

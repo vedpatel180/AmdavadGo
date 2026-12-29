@@ -104,12 +104,29 @@ export interface LeftBehindForecast {
   note: string;
 }
 
-export type ServiceNetworkBadge = 'BRTS' | 'AMTS' | 'BRTS + AMTS';
+export type TransportMode = 'BRTS' | 'AMTS' | 'METRO' | 'WALK';
+
+export type ServiceNetworkBadge = 'BRTS' | 'AMTS' | 'METRO' | 'BRTS + AMTS' | 'Multi-Modal';
+
+export interface TransferPoint {
+  stopId: string;
+  stopName: string;
+  toStopId?: string;
+  toStopName?: string;
+  fromMode: TransportMode;
+  toMode: TransportMode;
+  walkMins: number;
+  waitMins: number;
+  distanceMeters?: number;
+  instruction: string;
+}
 
 export interface BusRouteLeg {
-  network: 'BRTS' | 'AMTS';
+  network: TransportMode;
   routeCode: string;
   routeName: string;
+  fromStopId?: string;
+  toStopId?: string;
   fromStopName: string;
   toStopName: string;
   boardTimeDisplay: string;
@@ -117,6 +134,7 @@ export interface BusRouteLeg {
   travelMins: number;
   fareInr: number;
   isAC: boolean;
+  distanceMeters?: number;
   transferWalkMins?: number;
   transferWaitMins?: number;
 }
@@ -124,12 +142,15 @@ export interface BusRouteLeg {
 export interface BusOption {
   tripId: string;
   network?: ServiceNetworkBadge;
+  modeComboLabel?: string;
+  modesUsed?: TransportMode[];
   routeCode: string;
   label: string;
   direction: 'south' | 'north';
   fromStopId: string;
   toStopId: string;
   walkToStationMins: number;
+  totalWalkMins?: number;
   /** HH:MM formatted 24h & 12h labels */
   leaveByTime: string; // HH:MM (24h)
   leaveByDisplay: string; // e.g., "9:05"
@@ -142,6 +163,7 @@ export interface BusOption {
   totalTripMins: number;
   delayMins: number;
   fareInr: number;
+  fareBreakdown?: string;
   stopsCount: number;
   isAC: boolean;
   isLowFloor: boolean;
@@ -154,7 +176,9 @@ export interface BusOption {
   comfortScore: number;
   comfortNotes: string[];
   legs?: BusRouteLeg[];
+  transferPoints?: TransferPoint[];
   transferSummary?: string;
+  isBestCombo?: boolean;
 }
 
 export interface RfidCardState {

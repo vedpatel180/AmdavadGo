@@ -10,7 +10,7 @@ import { Bus, LocateFixed, Navigation, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { STATIONS, getStationName } from '../../data/nextbusSeed';
 import { useLiveBuses } from '../../hooks/useLiveBuses';
-import type { Lang, TimetableTrip } from '../../types/nextbus';
+import type { BusOption, Lang, TimetableTrip } from '../../types/nextbus';
 import type { LiveBusTelemetry } from '../../utils/busGps';
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '';
@@ -21,6 +21,7 @@ interface RouteMapProps {
   fromStopId: string | null;
   toStopId: string | null;
   selectedStopId?: string | null;
+  activeOption?: BusOption | null;
   timetable?: TimetableTrip[];
   isDark?: boolean;
   onSelectStop?: (stopId: string) => void;
@@ -32,6 +33,7 @@ function FallbackCorridorMap({
   fromStopId,
   toStopId,
   selectedStopId,
+  activeOption,
   isDark,
   buses,
   showLiveBuses,
@@ -43,6 +45,7 @@ function FallbackCorridorMap({
   fromStopId: string | null;
   toStopId: string | null;
   selectedStopId?: string | null;
+  activeOption?: BusOption | null;
   isDark: boolean;
   buses: LiveBusTelemetry[];
   showLiveBuses: boolean;
@@ -76,14 +79,30 @@ function FallbackCorridorMap({
 
   const fromStop = fromStopId ? STATIONS.find((s) => s.id === fromStopId) : undefined;
   const toStop = toStopId ? STATIONS.find((s) => s.id === toStopId) : undefined;
+  const transferStops = useMemo(() => {
+    if (!activeOption?.transferPoints?.length) return [];
+    const ids = new Set<string>();
+    const list: typeof STATIONS = [];
+    for (const tp of activeOption.transferPoints) {
+      const match = STATIONS.find((s) => s.id === tp.stopId || s.name.toLowerCase().includes(tp.stopName.toLowerCase().split(' ')[0]));
+      if (match && !ids.has(match.id)) {
+        ids.add(match.id);
+        list.push(match);
+      }
+    }
+    return list;
+  }, [activeOption]);
+
   const segPoints =
     fromStop && toStop
-      ? (fromStop.order < 8 && toStop.order < 8
-          ? STATIONS.slice(
-              Math.min(fromStop.order, toStop.order),
-              Math.max(fromStop.order, toStop.order) + 1,
-            )
-          : [fromStop, toStop]
+      ? (transferStops.length > 0
+          ? [fromStop, ...transferStops, toStop]
+          : fromStop.order < 8 && toStop.order < 8
+            ? STATIONS.slice(
+                Math.min(fromStop.order, toStop.order),
+                Math.max(fromStop.order, toStop.order) + 1,
+              )
+            : [fromStop, toStop]
         )
           .map((s) => {
             const p = project(s.lat, s.lng);
@@ -141,12 +160,13 @@ function FallbackCorridorMap({
         const p = project(st.lat, st.lng);
         const isFrom = st.id === fromStopId;
         const isTo = st.id === toStopId;
+        const isTransfer = transferStops.some((t) => t.id === st.id);
         const isSelected = st.id === selectedStopId;
         const isCore = st.order < 8;
-        const r = isFrom || isTo ? 7.5 : isSelected ? 6.5 : isCore ? 4.5 : 3;
+        const r = isFrom || isTo ? 7.5 : isTransfer ? 7 : isSelected ? 6.5 : isCore ? 4.5 : 3;
         return (
           <g key={st.id} onClick={() => onSelectStop?.(st.id)} className="cursor-pointer">
-            <title>{getStationName(st, lang)}</title>
+            <title>{isTransfer ? `Transfer Hub: ${getStationName(st, lang)}` : getStationName(st, lang)}</title>
             <circle
               cx={p.x}
               cy={p.y}
@@ -160,25 +180,27 @@ function FallbackCorridorMap({
                     ? isDark
                       ? '#F97316'
                       : '#F28C28'
-                    : isCore
-                      ? '#FFFFFF'
-                      : '#FDBA74'
+                    : isTransfer
+                      ? '#0F766E'
+                      : isCore
+                        ? '#FFFFFF'
+                        : '#FDBA74'
               }
-              stroke={isFrom || isTo ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B'}
-              strokeWidth={isFrom || isTo ? 2.5 : 1.5}
+              stroke={isFrom || isTo || isTransfer ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B'}
+              strokeWidth={isFrom || isTo || isTransfer ? 2.5 : 1.5}
             />
-            {(isFrom || isTo) && (
+            {(isFrom || isTo || isTransfer) && (
               <text
                 x={p.x + 10}
                 y={p.y + 4}
                 fontSize="11"
                 fontWeight="700"
-                fill={isDark ? '#FAFAFA' : '#12355B'}
+                fill={isTransfer ? '#0F766E' : isDark ? '#FAFAFA' : '#12355B'}
                 paintOrder="stroke"
                 stroke={isDark ? '#0D0D10' : '#E8ECEF'}
                 strokeWidth="3"
               >
-                {getStationName(st, lang)}
+                {isTransfer ? `⇄ ${getStationName(st, lang)}` : getStationName(st, lang)}
               </text>
             )}
           </g>
@@ -243,12 +265,13 @@ function FallbackCorridorMap({
 interface RouteOverlaysProps {
   fromStopId: string | null;
   toStopId: string | null;
+  transferWaypoints: Array<{ lat: number; lng: number }>;
   isDark: boolean;
   userPos: { lat: number; lng: number } | null;
 }
 
 /** Draws BRTS Route 1 corridor + active trip segment polylines and fits viewport bounds cleanly. */
-function RouteOverlays({ fromStopId, toStopId, isDark, userPos }: RouteOverlaysProps) {
+function RouteOverlays({ fromStopId, toStopId, transferWaypoints, isDark, userPos }: RouteOverlaysProps) {
   const map = useMap();
   const mapsLib = useMapsLibrary('maps');
   const corePolyRef = useRef<google.maps.Polyline | null>(null);
@@ -280,36 +303,40 @@ function RouteOverlays({ fromStopId, toStopId, isDark, userPos }: RouteOverlaysP
       const fromStop = STATIONS.find((s) => s.id === fromStopId);
       const toStop = STATIONS.find((s) => s.id === toStopId);
       if (fromStop && toStop) {
-        const bothCore = fromStop.order < 8 && toStop.order < 8;
-        const segCoords = bothCore
-          ? STATIONS.slice(
-              Math.min(fromStop.order, toStop.order),
-              Math.max(fromStop.order, toStop.order) + 1,
-            ).map((s) => ({ lat: s.lat, lng: s.lng }))
-          : [
-              { lat: fromStop.lat, lng: fromStop.lng },
-              { lat: toStop.lat, lng: toStop.lng },
-            ];
+        const bothCore = transferWaypoints.length === 0 && fromStop.order < 8 && toStop.order < 8;
+        const segCoords =
+          transferWaypoints.length > 0
+            ? [{ lat: fromStop.lat, lng: fromStop.lng }, ...transferWaypoints, { lat: toStop.lat, lng: toStop.lng }]
+            : bothCore
+              ? STATIONS.slice(
+                  Math.min(fromStop.order, toStop.order),
+                  Math.max(fromStop.order, toStop.order) + 1,
+                ).map((s) => ({ lat: s.lat, lng: s.lng }))
+              : [
+                  { lat: fromStop.lat, lng: fromStop.lng },
+                  { lat: toStop.lat, lng: toStop.lng },
+                ];
 
         segPolyRef.current = new mapsLib.Polyline({
           path: segCoords,
-          strokeColor: isDark ? '#F97316' : '#F28C28',
-          strokeOpacity: bothCore ? 0.95 : 0,
+          strokeColor: transferWaypoints.length > 0 ? '#0F766E' : isDark ? '#F97316' : '#F28C28',
+          strokeOpacity: bothCore || transferWaypoints.length > 0 ? 0.95 : 0,
           strokeWeight: 5,
-          icons: bothCore
-            ? undefined
-            : [
-                {
-                  icon: {
-                    path: 'M 0,-1 0,1',
-                    strokeOpacity: 0.95,
-                    strokeColor: isDark ? '#F97316' : '#F28C28',
-                    scale: 3.5,
+          icons:
+            bothCore || transferWaypoints.length > 0
+              ? undefined
+              : [
+                  {
+                    icon: {
+                      path: 'M 0,-1 0,1',
+                      strokeOpacity: 0.95,
+                      strokeColor: isDark ? '#F97316' : '#F28C28',
+                      scale: 3.5,
+                    },
+                    offset: '0',
+                    repeat: '16px',
                   },
-                  offset: '0',
-                  repeat: '16px',
-                },
-              ],
+                ],
           map,
         });
 
@@ -325,7 +352,7 @@ function RouteOverlays({ fromStopId, toStopId, isDark, userPos }: RouteOverlaysP
       corePolyRef.current = null;
       segPolyRef.current = null;
     };
-  }, [map, mapsLib, fromStopId, toStopId, isDark]);
+  }, [map, mapsLib, fromStopId, toStopId, transferWaypoints, isDark]);
 
   // Center on user location when explicitly granted
   useEffect(() => {
@@ -342,6 +369,7 @@ export function RouteMap({
   fromStopId,
   toStopId,
   selectedStopId,
+  activeOption,
   timetable,
   isDark = false,
   onSelectStop,
@@ -404,6 +432,22 @@ export function RouteMap({
     );
   };
 
+  const transferNodes = useMemo(() => {
+    if (!activeOption?.transferPoints?.length) return [];
+    const seen = new Set<string>();
+    const list: Array<{ id: string; name: string; lat: number; lng: number; instruction: string }> = [];
+    for (const tp of activeOption.transferPoints) {
+      const match = STATIONS.find(
+        (s) => s.id === tp.stopId || s.name.toLowerCase().includes(tp.stopName.toLowerCase().split(' ')[0]),
+      );
+      if (match && !seen.has(match.id)) {
+        seen.add(match.id);
+        list.push({ id: match.id, name: match.name, lat: match.lat, lng: match.lng, instruction: tp.instruction });
+      }
+    }
+    return list;
+  }, [activeOption]);
+
   const useFallbackMap = !MAPS_API_KEY || mapsAuthFailed;
 
   return (
@@ -414,6 +458,7 @@ export function RouteMap({
           fromStopId={fromStopId}
           toStopId={toStopId}
           selectedStopId={selectedStopId}
+          activeOption={activeOption}
           isDark={isDark}
           buses={buses}
           showLiveBuses={showLiveBuses}
@@ -438,6 +483,7 @@ export function RouteMap({
           <RouteOverlays
             fromStopId={fromStopId}
             toStopId={toStopId}
+            transferWaypoints={transferNodes.map((t) => ({ lat: t.lat, lng: t.lng }))}
             isDark={isDark}
             userPos={userPos}
           />
@@ -445,9 +491,10 @@ export function RouteMap({
           {STATIONS.map((st) => {
             const isFrom = st.id === fromStopId;
             const isTo = st.id === toStopId;
+            const transferHit = transferNodes.find((t) => t.id === st.id);
             const isSelected = st.id === selectedStopId;
             const isCore = st.order < 8;
-            const size = isFrom || isTo ? 18 : isSelected ? 16 : isCore ? 11 : 8;
+            const size = isFrom || isTo ? 18 : transferHit ? 18 : isSelected ? 16 : isCore ? 11 : 8;
             const bg = isFrom
               ? isDark
                 ? '#FAFAFA'
@@ -456,17 +503,19 @@ export function RouteMap({
                 ? isDark
                   ? '#F97316'
                   : '#F28C28'
-                : isCore
-                  ? '#FFFFFF'
-                  : '#FDBA74';
-            const border = isFrom || isTo ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B';
+                : transferHit
+                  ? '#0F766E'
+                  : isCore
+                    ? '#FFFFFF'
+                    : '#FDBA74';
+            const border = isFrom || isTo || transferHit ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B';
 
             return (
               <AdvancedMarker
                 key={st.id}
                 position={{ lat: st.lat, lng: st.lng }}
-                title={getStationName(st, lang)}
-                zIndex={isFrom || isTo ? 30 : isSelected ? 20 : isCore ? 10 : 1}
+                title={transferHit ? `Transfer: ${transferHit.instruction}` : getStationName(st, lang)}
+                zIndex={isFrom || isTo ? 30 : transferHit ? 28 : isSelected ? 20 : isCore ? 10 : 1}
                 onClick={() => onSelectStop?.(st.id)}
               >
                 <div
@@ -475,8 +524,8 @@ export function RouteMap({
                     height: `${size}px`,
                     borderRadius: '9999px',
                     backgroundColor: bg,
-                    border: `${isFrom || isTo ? 3 : 1.5}px solid ${border}`,
-                    boxShadow: isFrom || isTo ? '0 1px 4px rgba(0,0,0,0.45)' : 'none',
+                    border: `${isFrom || isTo || transferHit ? 3 : 1.5}px solid ${border}`,
+                    boxShadow: isFrom || isTo || transferHit ? '0 1px 4px rgba(0,0,0,0.45)' : 'none',
                     cursor: 'pointer',
                   }}
                 />

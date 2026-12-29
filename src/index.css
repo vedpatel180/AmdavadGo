@@ -331,7 +331,13 @@ html.dark .bg-\[\#15803D\] {
   background-color: #16A34A !important;
   color: #FFFFFF !important;
 }
-
-
-
-
+html.dark .bg-\[\#0F766E\] {
+  background-color: #0D9488 !important;
+  color: #FFFFFF !important;
+}
+html.dark .text-\[\#0F766E\] {
+  color: #2DD4BF !important;
+}
+html.dark .border-\[\#F28C28\]\/45 {
+  border-color: rgba(249, 115, 22, 0.45) !important;
+}

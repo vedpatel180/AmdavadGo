@@ -6,6 +6,7 @@ import {
   computeFare,
   computeLeftBehindForecast,
   computeRisk,
+  getNextStationDepartures,
   planNextBusOptions,
 } from './nextbusEngine';
 
@@ -112,8 +113,8 @@ test('Comfort Route ranks AC option above Non-AC when preferAC is selected', () 
   assert.equal(options[0].isAC, true);
 });
 
-test('planNextBusOptions includes AMTS options and Combined BRTS+AMTS routes', () => {
-  // Direct AMTS + BRTS corridor (e.g. Gota to Kalupur Railway Station)
+test('planNextBusOptions combines BRTS, AMTS, Metro & Walk with transfer points and total fare/time', () => {
+  // 1) Direct AMTS route (Gota -> Kalupur)
   const gotaKalupur = planNextBusOptions({
     fromStopId: 'gota',
     toStopId: 'kalupur_rly',
@@ -124,17 +125,49 @@ test('planNextBusOptions includes AMTS options and Combined BRTS+AMTS routes', (
   });
   assert.ok(gotaKalupur.some((o) => o.network === 'AMTS'), 'Expected direct AMTS route options for Gota → Kalupur');
 
-  // Combined BRTS + AMTS transfer trip (e.g. Maninagar to GIFT City Gate)
-  const combo = planNextBusOptions({
-    fromStopId: 'maninagar',
-    toStopId: 'gift_city',
+  // 2) Direct Metro corridor (Vastral Gam -> Thaltej Gam)
+  const metroTrip = planNextBusOptions({
+    fromStopId: 'vastral_gam',
+    toStopId: 'thaltej_gam',
     arriveByTime: '10:00',
     timetable: seed.timetable,
     crowdReports: seed.crowdReports,
     comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
   });
-  const combinedOpt = combo.find((o) => o.network === 'BRTS + AMTS');
-  assert.ok(combinedOpt, 'Expected a combined BRTS + AMTS route from Maninagar to GIFT City Gate');
-  assert.equal(combinedOpt.legs?.length, 2);
-  assert.notEqual(combinedOpt.legs?.[0].network, combinedOpt.legs?.[1].network);
+  assert.ok(metroTrip.some((o) => o.network === 'METRO'), 'Expected direct Metro Blue Line option');
+
+  // 3) Multi-Modal AMTS + Metro + Walk (Science City -> Vastral Gam)
+  const multiModal = planNextBusOptions({
+    fromStopId: 'science_city',
+    toStopId: 'vastral_gam',
+    arriveByTime: '10:00',
+    timetable: seed.timetable,
+    crowdReports: seed.crowdReports,
+    comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
+  });
+  const bestCombo = multiModal.find((o) => o.network === 'Multi-Modal');
+  assert.ok(bestCombo, 'Expected a Multi-Modal route from Science City to Vastral Gam');
+  assert.ok((bestCombo.legs?.length ?? 0) >= 2, 'Expected multiple journey legs');
+  assert.ok((bestCombo.transferPoints?.length ?? 0) >= 1, 'Expected at least 1 transfer point');
+  assert.ok(bestCombo.modesUsed?.includes('METRO'), 'Expected Metro in multi-modal combination');
+  const sumLegFare = (bestCombo.legs || []).reduce((acc, l) => acc + l.fareInr, 0);
+  assert.equal(bestCombo.fareInr, sumLegFare, 'Total fare should match sum of leg fares');
+  assert.ok(bestCombo.totalTripMins >= bestCombo.travelMins, 'Total trip time should include walk + waits');
+
+  // 4) Short Walk Direct option (Old High Court Metro -> Income Tax Circle)
+  const shortWalk = planNextBusOptions({
+    fromStopId: 'old_high_court',
+    toStopId: 'income_tax',
+    arriveByTime: '10:00',
+    timetable: seed.timetable,
+    crowdReports: seed.crowdReports,
+    comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
+  });
+  assert.ok(shortWalk.some((o) => o.modesUsed?.includes('WALK') && o.fareInr === 0), 'Expected ₹0 direct walk option');
+
+  // 5) Station departures include BRTS, AMTS & Metro at Kalupur
+  const deps = getNextStationDepartures('kalupur_rly', seed.timetable, '08:55', 15);
+  assert.ok(deps.some((d) => d.network === 'METRO'), 'Expected Metro departures at Kalupur');
+  assert.ok(deps.some((d) => d.network === 'AMTS'), 'Expected AMTS departures at Kalupur');
+  assert.ok(deps.some((d) => d.network === 'BRTS'), 'Expected BRTS departures at Kalupur');
 });
