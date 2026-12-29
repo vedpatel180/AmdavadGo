@@ -43,7 +43,16 @@
 
 .leaflet-container {
   font-family: var(--font-sans);
-  background: #E8ECEF;
+  background: #F4F5F7;
+}
+
+html:not(.dark) .nb-google-tone .leaflet-tile-pane {
+  filter: saturate(0.58) brightness(1.06) contrast(0.92);
+}
+
+.amdavadgo-live-bus-icon {
+  background: transparent;
+  border: none;
 }
 
 .leaflet-control-attribution {

@@ -14,7 +14,7 @@ import { STATION_MAP, STATIONS, getStationName } from '../../data/nextbusSeed';
 import { ROUTES as TRANSIT_ROUTES, STOP_MAP as TRANSIT_STOP_MAP } from '../../data/transitData';
 import { useLiveBuses } from '../../hooks/useLiveBuses';
 import type { BusOption, Lang, TimetableTrip } from '../../types/nextbus';
-import type { LiveBusTelemetry } from '../../utils/busGps';
+import { BRTS_CORRIDOR_STOP_IDS, CORRIDOR_STATIONS, type LiveBusTelemetry } from '../../utils/busGps';
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '';
 const DEFAULT_CENTER = { lat: 23.032, lng: 72.572 };
@@ -72,6 +72,19 @@ function getLegWaypoints(
         }
         if (pts.length >= 2) return pts;
       }
+    }
+
+    // Fallback to full sequential BRTS corridor stops when both endpoints are on Route 1
+    const corA = BRTS_CORRIDOR_STOP_IDS.indexOf(fromStopId);
+    const corB = BRTS_CORRIDOR_STOP_IDS.indexOf(toStopId);
+    if (corA !== -1 && corB !== -1 && corA !== corB) {
+      const step = corA <= corB ? 1 : -1;
+      const pts: Array<[number, number]> = [];
+      for (let i = corA; step > 0 ? i <= corB : i >= corB; i += step) {
+        const c = resolveCoord(BRTS_CORRIDOR_STOP_IDS[i]);
+        if (c) pts.push([c.lat, c.lng]);
+      }
+      if (pts.length >= 2) return pts;
     }
   }
   const a = resolveCoord(fromStopId);
@@ -169,7 +182,7 @@ function LeafletCorridorMap({
   const lastFitKeyRef = useRef<string>('');
   const lastBoundsRef = useRef<Array<[number, number]>>([]);
 
-  // Initialize Leaflet map once with watermark-free Esri World Street Map (falls back to OSM on error)
+  // Initialize Leaflet map once with Google-toned OSM tiles (falls back to Esri Topo on error)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -180,23 +193,23 @@ function LeafletCorridorMap({
       zoomControl: false,
     });
 
-    const esriTiles = L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      {
-        attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors',
-        maxZoom: 19,
-      },
-    );
+    const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    });
     let fallbackAdded = false;
-    esriTiles.on('tileerror', () => {
+    osmTiles.on('tileerror', () => {
       if (fallbackAdded) return;
       fallbackAdded = true;
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19,
-      }).addTo(map);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+        {
+          attribution: 'Tiles &copy; Esri',
+          maxZoom: 19,
+        },
+      ).addTo(map);
     });
-    esriTiles.addTo(map);
+    osmTiles.addTo(map);
 
     routeLayerRef.current = L.layerGroup().addTo(map);
     busLayerRef.current = L.layerGroup().addTo(map);
@@ -206,7 +219,7 @@ function LeafletCorridorMap({
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
       if (lastBoundsRef.current.length >= 2) {
-        map.fitBounds(lastBoundsRef.current, { padding: [56, 56], maxZoom: 13 });
+        map.fitBounds(lastBoundsRef.current, { padding: [60, 60], maxZoom: 12 });
       }
     });
     ro.observe(el);
@@ -231,28 +244,26 @@ function LeafletCorridorMap({
 
     layer.clearLayers();
 
-    // Base BRTS Route 1 corridor
-    const coreLatLngs = STATIONS.slice(0, 8).map((s) => [s.lat, s.lng] as [number, number]);
+    // Base road-accurate BRTS Route 1 corridor
+    const coreLatLngs = CORRIDOR_STATIONS.map((s) => [s.lat, s.lng] as [number, number]);
     L.polyline(coreLatLngs, {
       color: isDark ? '#71717A' : '#12355B',
-      opacity: isDark ? 0.55 : 0.4,
-      weight: 4,
+      opacity: isDark ? 0.45 : 0.28,
+      weight: 3.5,
     }).addTo(layer);
 
     const boundsPts: Array<[number, number]> = [];
     const fromStop = fromStopId ? resolveCoord(fromStopId) : null;
     const toStop = toStopId ? resolveCoord(toStopId) : null;
-    const hasTransfers = Boolean(activeOption?.transferPoints?.length);
 
-    // Active route polylines styled cleanly to match Google Maps RouteOverlays
+    // Active route polylines colored accurately by transport mode
     if (activeOption?.legs?.length) {
       for (const leg of activeOption.legs) {
         const pts = getLegWaypoints(leg.fromStopId, leg.toStopId, leg.routeCode, leg.network);
         if (pts.length >= 2) {
           pts.forEach((p) => boundsPts.push(p));
-          const color = hasTransfers
-            ? '#0F766E'
-            : leg.network === 'METRO'
+          const color =
+            leg.network === 'METRO'
               ? '#0F766E'
               : leg.network === 'AMTS'
                 ? '#D97706'
@@ -272,19 +283,10 @@ function LeafletCorridorMap({
         }
       }
     } else if (fromStop && toStop) {
-      const fMeta = STATION_MAP[fromStop.id];
-      const tMeta = STATION_MAP[toStop.id];
-      const segLatLngs =
-        fMeta && tMeta && fMeta.order < 8 && tMeta.order < 8
-          ? STATIONS.slice(Math.min(fMeta.order, tMeta.order), Math.max(fMeta.order, tMeta.order) + 1).map(
-              (s) => [s.lat, s.lng] as [number, number],
-            )
-          : ([
-              [fromStop.lat, fromStop.lng],
-              [toStop.lat, toStop.lng],
-            ] as Array<[number, number]>);
-      segLatLngs.forEach((p) => boundsPts.push(p));
-      L.polyline(segLatLngs, {
+      const segLatLngs = getLegWaypoints(fromStop.id, toStop.id, '1', 'BRTS');
+      const finalSeg = segLatLngs.length >= 2 ? segLatLngs : ([[fromStop.lat, fromStop.lng], [toStop.lat, toStop.lng]] as Array<[number, number]>);
+      finalSeg.forEach((p) => boundsPts.push(p));
+      L.polyline(finalSeg, {
         color: isDark ? '#F97316' : '#F28C28',
         weight: 5,
         opacity: 0.95,
@@ -365,7 +367,7 @@ function LeafletCorridorMap({
       if (lastFitKeyRef.current !== fitKey) {
         lastFitKeyRef.current = fitKey;
         map.invalidateSize({ animate: false });
-        map.fitBounds(boundsPts, { padding: [56, 56], maxZoom: 13 });
+        map.fitBounds(boundsPts, { padding: [60, 60], maxZoom: 12 });
       }
     }
   }, [lang, fromStopId, toStopId, selectedStopId, activeOption, isDark, onSelectStop]);
@@ -412,7 +414,7 @@ function LeafletCorridorMap({
   }, [userPos?.lat, userPos?.lng]);
 
   return (
-    <div className="relative w-full h-full min-h-[280px]">
+    <div className="relative w-full h-full min-h-[280px] nb-google-tone">
       <div
         ref={containerRef}
         className="relative w-full h-full min-h-[280px] z-0"
@@ -458,7 +460,7 @@ function RouteOverlays({ fromStopId, toStopId, transferWaypoints, isDark, userPo
   useEffect(() => {
     if (!map || !mapsLib) return;
 
-    const coreCoords = STATIONS.slice(0, 8).map((s) => ({ lat: s.lat, lng: s.lng }));
+    const coreCoords = CORRIDOR_STATIONS.map((s) => ({ lat: s.lat, lng: s.lng }));
 
     if (corePolyRef.current) {
       corePolyRef.current.setMap(null);
@@ -472,24 +474,21 @@ function RouteOverlays({ fromStopId, toStopId, transferWaypoints, isDark, userPo
     corePolyRef.current = new mapsLib.Polyline({
       path: coreCoords,
       strokeColor: isDark ? '#71717A' : '#12355B',
-      strokeOpacity: isDark ? 0.55 : 0.4,
-      strokeWeight: 4,
+      strokeOpacity: isDark ? 0.55 : 0.35,
+      strokeWeight: 3.5,
       map,
     });
 
     if (fromStopId && toStopId) {
-      const fromStop = STATIONS.find((s) => s.id === fromStopId);
-      const toStop = STATIONS.find((s) => s.id === toStopId);
+      const fromStop = resolveCoord(fromStopId);
+      const toStop = resolveCoord(toStopId);
       if (fromStop && toStop) {
-        const bothCore = transferWaypoints.length === 0 && fromStop.order < 8 && toStop.order < 8;
+        const corridorPath = getLegWaypoints(fromStopId, toStopId, '1', 'BRTS').map(([lat, lng]) => ({ lat, lng }));
         const segCoords =
           transferWaypoints.length > 0
             ? [{ lat: fromStop.lat, lng: fromStop.lng }, ...transferWaypoints, { lat: toStop.lat, lng: toStop.lng }]
-            : bothCore
-              ? STATIONS.slice(
-                  Math.min(fromStop.order, toStop.order),
-                  Math.max(fromStop.order, toStop.order) + 1,
-                ).map((s) => ({ lat: s.lat, lng: s.lng }))
+            : corridorPath.length >= 2
+              ? corridorPath
               : [
                   { lat: fromStop.lat, lng: fromStop.lng },
                   { lat: toStop.lat, lng: toStop.lng },
@@ -498,23 +497,8 @@ function RouteOverlays({ fromStopId, toStopId, transferWaypoints, isDark, userPo
         segPolyRef.current = new mapsLib.Polyline({
           path: segCoords,
           strokeColor: transferWaypoints.length > 0 ? '#0F766E' : isDark ? '#F97316' : '#F28C28',
-          strokeOpacity: bothCore || transferWaypoints.length > 0 ? 0.95 : 0,
+          strokeOpacity: 0.95,
           strokeWeight: 5,
-          icons:
-            bothCore || transferWaypoints.length > 0
-              ? undefined
-              : [
-                  {
-                    icon: {
-                      path: 'M 0,-1 0,1',
-                      strokeOpacity: 0.95,
-                      strokeColor: isDark ? '#F97316' : '#F28C28',
-                      scale: 3.5,
-                    },
-                    offset: '0',
-                    repeat: '16px',
-                  },
-                ],
           map,
         });
 

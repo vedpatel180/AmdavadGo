@@ -1,5 +1,5 @@
-import { SEGMENT_MINUTES, STATIONS } from '../data/nextbusSeed';
-import type { TimetableTrip } from '../types/nextbus';
+import { STATION_MAP } from '../data/nextbusSeed';
+import type { Station, TimetableTrip } from '../types/nextbus';
 
 export interface LiveBusTelemetry {
   id: string;
@@ -22,16 +22,62 @@ export interface LiveBusTelemetry {
   updatedAt: string;
 }
 
-const CORE_STATIONS = STATIONS.slice(0, 8);
-const TOTAL_SEGMENTS = Math.max(1, CORE_STATIONS.length - 1);
-const TOTAL_BASE_MINS = SEGMENT_MINUTES.reduce((acc, m) => acc + m, 0) || 35;
+/**
+ * Sequential stations along Ahmedabad BRTS Route 1 (RTO Circle -> 132ft Ring Rd ->
+ * Nehrunagar -> Anjali -> Jamalpur -> Geeta Mandir -> Kankaria -> Maninagar)
+ * so both the corridor line and live GPS markers trace actual streets accurately.
+ */
+export const BRTS_CORRIDOR_STOP_IDS: string[] = [
+  'rto',
+  'ranip',
+  'akhbarnagar',
+  'pragatinagar',
+  'shastrinagar',
+  'memnagar',
+  'helmet_circle',
+  'andhjan_mandal',
+  'shivranjani',
+  'jhansi_rani',
+  'nehrunagar',
+  'manekbaug',
+  'dharnidhar',
+  'anjali',
+  'paldi',
+  'jamalpur',
+  'astodia',
+  'raipur_darwaja',
+  'geeta_mandir',
+  'kankaria',
+  'maninagar',
+];
 
-// Cumulative segment fractions along the core RTO -> Maninagar corridor
+export const CORRIDOR_STATIONS: Station[] = BRTS_CORRIDOR_STOP_IDS
+  .map((id) => STATION_MAP[id])
+  .filter((s): s is Station => Boolean(s));
+
+const TOTAL_SEGMENTS = Math.max(1, CORRIDOR_STATIONS.length - 1);
+
+function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const x =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+const SEGMENT_KMS: number[] = Array.from({ length: TOTAL_SEGMENTS }, (_, i) =>
+  Math.max(0.25, haversineKm(CORRIDOR_STATIONS[i], CORRIDOR_STATIONS[i + 1])),
+);
+const TOTAL_CORRIDOR_KM = SEGMENT_KMS.reduce((acc, km) => acc + km, 0) || 16;
+
+// Cumulative geodesic-distance fractions along the RTO -> Maninagar BRTS corridor
 const CUMULATIVE_FRACS: number[] = (() => {
   const out = [0];
   let sum = 0;
   for (let i = 0; i < TOTAL_SEGMENTS; i += 1) {
-    sum += (SEGMENT_MINUTES[i] ?? 5) / TOTAL_BASE_MINS;
+    sum += SEGMENT_KMS[i] / TOTAL_CORRIDOR_KM;
     out.push(sum);
   }
   out[out.length - 1] = 1;
@@ -74,10 +120,15 @@ function selectTrackedTrips(timetable: TimetableTrip[]): TimetableTrip[] {
   return picked;
 }
 
+function parseStartTimeMins(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 480;
+  return h * 60 + m;
+}
+
 /**
- * Compute authoritative simulated GPS positions for active BRTS buses at a given epoch timestamp.
- * Derived deterministically from the server's active timetable and station coordinates so every
- * connected client sees the exact same buses moving along the Ahmedabad BRTS corridor.
+ * Compute realistic GPS positions for active BRTS buses along real intermediate corridor stops
+ * using geodesic segment lengths and realistic urban BRTS travel times (~30–40 min per corridor).
  */
 export function computeLiveBusPositions(
   timetable: TimetableTrip[],
@@ -89,13 +140,17 @@ export function computeLiveBusPositions(
 
   for (let idx = 0; idx < tracked.length; idx += 1) {
     const trip = tracked[idx];
-    const corridor = trip.direction === 'south' ? CORE_STATIONS : [...CORE_STATIONS].reverse();
-    const cycleDurationMs = (trip.isExpress ? 190 : 240) * 1000; // ~3–4 min visual lap across corridor
-    const phaseOffset = (idx / Math.max(1, tracked.length)) + (trip.direction === 'north' ? 0.14 : 0);
+    const corridor = trip.direction === 'south' ? CORRIDOR_STATIONS : [...CORRIDOR_STATIONS].reverse();
+
+    // Realistic full ~16 km corridor traversal: ~32 min Express (~30 km/h) / ~40 min Regular (~24 km/h)
+    const cycleDurationMs = (trip.isExpress ? 32 * 60 : 40 * 60) * 1000;
+    const schedulePhase = ((parseStartTimeMins(trip.startTime) + trip.delayMins) % 40) / 40;
+    const slotSpread = idx / Math.max(1, tracked.length);
+    const phaseOffset = (slotSpread * 0.72 + schedulePhase * 0.28 + (trip.direction === 'north' ? 0.08 : 0)) % 1;
     const rawProgress = (nowEpochMs / cycleDurationMs + phaseOffset) % 1;
     const progress = rawProgress < 0 ? rawProgress + 1 : rawProgress;
 
-    // Locate segment along cumulative segment durations
+    // Locate segment along cumulative geodesic fractions
     let segIdx = 0;
     for (let i = 0; i < TOTAL_SEGMENTS; i += 1) {
       const segStart = trip.direction === 'south' ? CUMULATIVE_FRACS[i] : 1 - CUMULATIVE_FRACS[TOTAL_SEGMENTS - i];
@@ -120,15 +175,16 @@ export function computeLiveBusPositions(
     const lng = Number((fromStop.lng + (toStop.lng - fromStop.lng) * localFrac).toFixed(6));
     const headingDeg = Math.round(computeBearingDeg(fromStop, toStop));
 
-    // Smooth urban speed profile (slows slightly near station approaches)
+    // Smooth urban speed profile (slows realistically near station approaches)
     const stationFactor = Math.sin(localFrac * Math.PI);
-    const baseSpeed = trip.isExpress ? 28 : 22;
-    const speedKmh = Math.max(12, Math.round(baseSpeed - 6 + stationFactor * 10));
+    const baseSpeed = trip.isExpress ? 30 : 24;
+    const speedKmh = Math.max(14, Math.round(baseSpeed - 5 + stationFactor * 8));
 
-    const segMins = trip.direction === 'south'
-      ? SEGMENT_MINUTES[segIdx] ?? 5
-      : SEGMENT_MINUTES[TOTAL_SEGMENTS - 1 - segIdx] ?? 5;
-    const remainingMins = Math.max(1, Math.ceil((1 - localFrac) * segMins * (trip.isExpress ? 0.8 : 1)));
+    const segKm = trip.direction === 'south'
+      ? SEGMENT_KMS[segIdx] ?? 0.8
+      : SEGMENT_KMS[TOTAL_SEGMENTS - 1 - segIdx] ?? 0.8;
+    const remainingKm = Math.max(0.05, (1 - localFrac) * segKm);
+    const etaMins = Math.max(1, Math.round((remainingKm / speedKmh) * 60));
 
     buses.push({
       id: `live_${trip.id}`,
@@ -146,7 +202,7 @@ export function computeLiveBusPositions(
       isExpress: trip.isExpress,
       nextStopId: toStop.id,
       nextStopName: toStop.name,
-      etaMins: remainingMins,
+      etaMins,
       progress: Number(progress.toFixed(3)),
       updatedAt,
     });
