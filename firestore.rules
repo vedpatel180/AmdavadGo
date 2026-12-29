@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Validate strict field shapes for anonymous rider submissions.
+    // NOTE: Before sharing this app broadly, restrict /trips and /alerts writes
+    // to authenticated Firebase Auth admin users (e.g. request.auth.token.admin == true)
+    // and add App Check / rate limiting to anonymous report collections.
+
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /trips/{tripId} {
+      allow read: if true;
+      allow write: if request.resource.data.keys().hasAll([
+          'id', 'routeCode', 'direction', 'startTime', 'delayMins', 'isAC', 'isLowFloor', 'isExpress', 'active'
+        ])
+        && request.resource.data.id is string
+        && request.resource.data.routeCode is string
+        && request.resource.data.direction in ['south', 'north']
+        && request.resource.data.startTime is string
+        && request.resource.data.startTime.matches('^\\d{2}:\\d{2}$')
+        && request.resource.data.delayMins is number
+        && request.resource.data.delayMins >= 0
+        && request.resource.data.delayMins <= 90
+        && request.resource.data.isAC is bool
+        && request.resource.data.isLowFloor is bool
+        && request.resource.data.isExpress is bool
+        && request.resource.data.active is bool;
+    }
+
+    match /alerts/{alertId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasAll(['id', 'severity', 'title', 'message', 'createdAt'])
+        && request.resource.data.id is string
+        && request.resource.data.severity in ['info', 'warning', 'disruption']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 140
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 400;
+      allow delete: if true;
+    }
+
+    match /crowdReports/{reportId} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['id', 'stationId', 'hourOfDay', 'outcome', 'createdAt'])
+        && request.resource.data.id is string
+        && request.resource.data.stationId is string
+        && request.resource.data.hourOfDay is int
+        && request.resource.data.hourOfDay >= 0
+        && request.resource.data.hourOfDay <= 23
+        && request.resource.data.outcome in ['easy', 'standing', 'left_behind'];
+      allow update, delete: if false;
+    }
+
+    match /barrierReports/{reportId} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'stationId', 'category', 'severity', 'title', 'description', 'suggestedAction', 'hasPhoto', 'createdAt', 'status'
+        ])
+        && request.resource.data.id is string
+        && request.resource.data.stationId is string
+        && request.resource.data.category in ['broken_ramp', 'blocked_path', 'missing_sign', 'lighting', 'elevator_out', 'other']
+        && request.resource.data.severity in ['low', 'medium', 'high']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 140
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 600
+        && request.resource.data.suggestedAction is string
+        && request.resource.data.suggestedAction.size() <= 240
+        && request.resource.data.hasPhoto is bool
+        && request.resource.data.status == 'submitted';
+      allow update, delete: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

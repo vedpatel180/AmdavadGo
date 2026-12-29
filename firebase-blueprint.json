@@ -1,0 +1,85 @@
+{
+  "entities": {
+    "TimetableTrip": {
+      "title": "Timetable Trip",
+      "description": "Single scheduled sample BRTS Route 1 trip",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "routeCode": { "type": "string", "maxLength": 20 },
+        "label": { "type": "string", "maxLength": 60 },
+        "direction": { "type": "string", "enum": ["south", "north"] },
+        "startTime": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+        "delayMins": { "type": "number" },
+        "isAC": { "type": "boolean" },
+        "isLowFloor": { "type": "boolean" },
+        "isExpress": { "type": "boolean" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "routeCode", "direction", "startTime", "delayMins", "isAC", "isLowFloor", "isExpress", "active"]
+    },
+    "ServiceAlert": {
+      "title": "Service Alert",
+      "description": "Corridor alert or simulated disruption notice",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "severity": { "type": "string", "enum": ["info", "warning", "disruption"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "stationId": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "severity", "title", "message", "createdAt"]
+    },
+    "CrowdReport": {
+      "title": "Crowd Report",
+      "description": "Anonymous rider boarding report powering Left-Behind Forecast",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "stationId": { "type": "string", "maxLength": 40 },
+        "hourOfDay": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["easy", "standing", "left_behind"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "stationId", "hourOfDay", "outcome", "createdAt"]
+    },
+    "BarrierReport": {
+      "title": "Barrier Report",
+      "description": "Anonymous accessibility barrier report (metadata only, no base64 images)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "stationId": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["broken_ramp", "blocked_path", "missing_sign", "lighting", "elevator_out", "other"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "suggestedAction": { "type": "string", "maxLength": 240 },
+        "hasPhoto": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["submitted", "acknowledged"] }
+      },
+      "required": ["id", "stationId", "category", "severity", "title", "description", "hasPhoto", "createdAt", "status"]
+    }
+  },
+  "firestore": {
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TimetableTrip" },
+      "description": "Sample BRTS Route 1 timetable trips"
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/ServiceAlert" },
+      "description": "Route alerts and notices"
+    },
+    "/crowdReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CrowdReport" },
+      "description": "Anonymous rider crowd reports"
+    },
+    "/barrierReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BarrierReport" },
+      "description": "Anonymous station accessibility barrier reports"
+    }
+  }
+}

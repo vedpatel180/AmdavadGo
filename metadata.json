@@ -1,0 +1,6 @@
+{
+  "name": "AmdavadTransit",
+  "description": "Unified Ahmedabad BRTS (Janmarg) and AMTS public transport journey planner, live departures, fare calculator, and commuter assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
