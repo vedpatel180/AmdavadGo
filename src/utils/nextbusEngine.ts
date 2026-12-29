@@ -104,7 +104,7 @@ export function offsetFromDirectionStart(stopId: string, direction: 'south' | 'n
   return isExpress ? Math.max(2, Math.round(mins * 0.8)) : mins;
 }
 
-/** Left-Behind Forecast strictly derived from rider crowd reports (minimum 3 reports) */
+/** Left-Behind Forecast from rider crowd reports (3+ reports) or honest time-of-day estimate */
 export function computeLeftBehindForecast(
   stationId: string,
   hourOfDay: number,
@@ -114,17 +114,88 @@ export function computeLeftBehindForecast(
     (r) => r.stationId === stationId && r.hourOfDay === hourOfDay,
   );
   if (matching.length < 3) {
+    const h = ((hourOfDay % 24) + 24) % 24;
+    if (matching.length > 0) {
+      const hasLeftBehind = matching.some((r) => r.outcome === 'left_behind');
+      const hasStanding = matching.some((r) => r.outcome === 'standing');
+      const countText = `${matching.length} early rider report${matching.length === 1 ? '' : 's'}`;
+      if (hasLeftBehind) {
+        return {
+          status: 'estimated',
+          level: 'moderate',
+          totalReports: matching.length,
+          leftBehindCount: matching.filter((r) => r.outcome === 'left_behind').length,
+          chancePercent: null,
+          label: 'Moderate (est.)',
+          labelKey: 'crowdModerateEst',
+          note: `Based on ${countText} around ${h}:00.`,
+        };
+      }
+      if (hasStanding) {
+        return {
+          status: 'estimated',
+          level: 'low',
+          totalReports: matching.length,
+          leftBehindCount: 0,
+          chancePercent: null,
+          label: 'Light crowd (est.)',
+          labelKey: 'crowdLight',
+          note: `Based on ${countText} around ${h}:00.`,
+        };
+      }
+      return {
+        status: 'estimated',
+        level: 'low',
+        totalReports: matching.length,
+        leftBehindCount: 0,
+        chancePercent: null,
+        label: 'Seats likely (est.)',
+        labelKey: 'crowdSeatsLikely',
+        note: `Early reports show easy boarding around ${h}:00 (${countText}).`,
+      };
+    }
+
+    // 0 reports: honest typical-hour crowd estimate
+    if (h === 9 || h === 18 || h === 19) {
+      return {
+        status: 'estimated',
+        level: 'moderate',
+        totalReports: 0,
+        leftBehindCount: 0,
+        chancePercent: null,
+        label: 'Moderate (est.)',
+        labelKey: 'crowdModerateEst',
+        note: `Typical peak-hour flow around ${h}:00 — no rider reports yet.`,
+      };
+    }
+    if (h === 8 || h === 10 || h === 17 || h === 20) {
+      return {
+        status: 'estimated',
+        level: 'low',
+        totalReports: 0,
+        leftBehindCount: 0,
+        chancePercent: null,
+        label: 'Light crowd (est.)',
+        labelKey: 'crowdLight',
+        note: `Usually light crowd around ${h}:00 — no rider reports yet.`,
+      };
+    }
     return {
-      status: 'insufficient_data',
-      totalReports: matching.length,
+      status: 'estimated',
+      level: 'low',
+      totalReports: 0,
       leftBehindCount: 0,
       chancePercent: null,
-      label: 'Not enough data',
-      note: `Only ${matching.length} rider report${matching.length === 1 ? '' : 's'} for this hour (need 3+).`,
+      label: 'Very low · Easy boarding',
+      labelKey: 'crowdVeryLow',
+      note: `Typically quiet around ${h}:00 — plenty of room expected.`,
     };
   }
+
   const leftBehindCount = matching.filter((r) => r.outcome === 'left_behind').length;
   const chancePercent = Math.round((leftBehindCount / matching.length) * 100);
+  const level: 'low' | 'moderate' | 'high' =
+    chancePercent >= 40 ? 'high' : chancePercent >= 20 ? 'moderate' : 'low';
   const label =
     chancePercent >= 40
       ? `High (${chancePercent}%)`
@@ -133,12 +204,77 @@ export function computeLeftBehindForecast(
         : `Low (${chancePercent}%)`;
   return {
     status: 'available',
+    level,
     totalReports: matching.length,
     leftBehindCount,
     chancePercent,
     label,
     note: `${leftBehindCount} of ${matching.length} riders reported full buses around ${hourOfDay}:00.`,
   };
+}
+
+/** Instant deterministic risk explanation in EN / HI / GU (no network latency) */
+export function buildRiskExplanation(
+  opt: BusOption,
+  alternative: BusOption | null,
+  arriveByTime: string,
+  lang: 'en' | 'hi' | 'gu' = 'en',
+  forecastDisplayLabel?: string,
+): string {
+  const forecastLabel = forecastDisplayLabel || opt.forecast.label;
+  const hasBetterAlt =
+    alternative &&
+    alternative.tripId !== opt.tripId &&
+    (opt.risk !== 'safe' || alternative.spareMins > opt.spareMins);
+
+  if (lang === 'hi') {
+    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} मिनट अनुमानित देरी और ${opt.walkToStationMins} मिनट पैदल सहित)` : ` (${opt.walkToStationMins} मिनट पैदल सहित)`;
+    const riskText =
+      opt.risk === 'safe'
+        ? `BRTS ${opt.routeCode} (${opt.label}) सुरक्षित है क्योंकि यह ${arriveByTime} से ${opt.spareMins} मिनट पहले पहुँचती है${delayPart}।`
+        : opt.risk === 'tight'
+          ? `BRTS ${opt.routeCode} (${opt.label}) में समय कम है — ${arriveByTime} से सिर्फ ${opt.spareMins} मिनट अतिरिक्त हैं${delayPart}।`
+          : `BRTS ${opt.routeCode} (${opt.label}) से ${Math.abs(opt.spareMins)} मिनट की देरी की संभावना है${delayPart}।`;
+    const crowdText = ` भीड़ अनुमान: ${forecastLabel}।`;
+    const altText = hasBetterAlt
+      ? ` अधिक बफर के लिए BRTS ${alternative.routeCode} (${alternative.label}) लें — ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} पर निकलें (${alternative.spareMins >= 0 ? `${alternative.spareMins} मिनट अतिरिक्त` : `${Math.abs(alternative.spareMins)} मिनट देरी`})।`
+      : '';
+    return `${riskText}${crowdText}${altText}`;
+  }
+
+  if (lang === 'gu') {
+    const delayPart = opt.delayMins > 0 ? ` (${opt.delayMins} મિનિટ અંદાજિત મોડું અને ${opt.walkToStationMins} મિનિટ ચાલવા સહિત)` : ` (${opt.walkToStationMins} મિનિટ ચાલવા સહિત)`;
+    const riskText =
+      opt.risk === 'safe'
+        ? `BRTS ${opt.routeCode} (${opt.label}) સલામત છે કારણ કે તે ${arriveByTime} પહેલાં ${opt.spareMins} મિનિટ વહેલી પહોંચે છે${delayPart}.`
+        : opt.risk === 'tight'
+          ? `BRTS ${opt.routeCode} (${opt.label}) માં ઓછો સમય છે — ${arriveByTime} પહેલાં ફક્ત ${opt.spareMins} મિનિટ વધારાની છે${delayPart}.`
+          : `BRTS ${opt.routeCode} (${opt.label}) થી ${Math.abs(opt.spareMins)} મિનિટ મોડું થવાની શક્યતા છે${delayPart}.`;
+    const crowdText = ` ભીડ અંદાજ: ${forecastLabel}.`;
+    const altText = hasBetterAlt
+      ? ` વધુ સમય માટે BRTS ${alternative.routeCode} (${alternative.label}) લો — ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} વાગ્યે નીકળો (${alternative.spareMins >= 0 ? `${alternative.spareMins} મિનિટ વધારાની` : `${Math.abs(alternative.spareMins)} મિનિટ મોડું`}).`
+      : '';
+    return `${riskText}${crowdText}${altText}`;
+  }
+
+  const delayClause =
+    opt.delayMins > 0
+      ? ` alongside a ${opt.delayMins}-minute delay and a ${opt.walkToStationMins}-minute walk`
+      : ` with a ${opt.walkToStationMins}-minute walk`;
+  const riskSentence =
+    opt.risk === 'safe'
+      ? `BRTS ${opt.routeCode} (${opt.label}) is Safe because it gives you ${opt.spareMins} spare minutes before ${arriveByTime}${delayClause}.`
+      : opt.risk === 'tight'
+        ? `BRTS ${opt.routeCode} (${opt.label}) is Tight with only ${opt.spareMins} spare minutes before ${arriveByTime}${delayClause}.`
+        : `BRTS ${opt.routeCode} (${opt.label}) is Likely late by ${Math.abs(opt.spareMins)} minutes past ${arriveByTime}${delayClause}.`;
+  const crowdSentence =
+    opt.forecast.status === 'available'
+      ? ` Left-behind risk is ${forecastLabel} (${opt.forecast.leftBehindCount} of ${opt.forecast.totalReports} reports).`
+      : ` Expected crowd: ${forecastLabel}.`;
+  const altSentence = hasBetterAlt
+    ? ` For a larger buffer, take the ${alternative.riskLabel} alternative, BRTS ${alternative.routeCode} (${alternative.label}), leaving at ${alternative.leaveByDisplay} ${alternative.leaveByPeriod} and arriving at ${alternative.arriveTimeDisplay} with ${alternative.spareMins >= 0 ? `${alternative.spareMins} spare minutes` : `${Math.abs(alternative.spareMins)} minutes late`}.`
+    : '';
+  return `${riskSentence}${crowdSentence}${altSentence}`;
 }
 
 /** Find and deterministically rank bus options for a rider's trip & Arrive-By deadline */

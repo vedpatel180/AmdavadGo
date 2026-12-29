@@ -32,7 +32,11 @@ export interface NextBusStrings {
   fareLabel: string;
   explainRisk: string;
   leftBehindTitle: string;
-  notEnoughData: string;
+  crowdVeryLow: string;
+  crowdLight: string;
+  crowdSeatsLikely: string;
+  crowdModerateEst: string;
+  hideExplanation: string;
   stationsTitle: string;
   nextBuses: string;
   accessibility: string;
@@ -91,7 +95,11 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     fareLabel: 'Fare',
     explainRisk: 'Explain my risk',
     leftBehindTitle: 'Left-Behind Forecast',
-    notEnoughData: 'Not enough data',
+    crowdVeryLow: 'Very low · Easy boarding',
+    crowdLight: 'Light crowd (est.)',
+    crowdSeatsLikely: 'Seats likely (est.)',
+    crowdModerateEst: 'Moderate (est.)',
+    hideExplanation: 'Hide explanation',
     stationsTitle: 'Station Guide',
     nextBuses: 'Next scheduled buses (sample)',
     accessibility: 'Accessibility',
@@ -148,7 +156,11 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     fareLabel: 'किराया',
     explainRisk: 'जोखिम समझाएं',
     leftBehindTitle: 'बस छूटने की संभावना',
-    notEnoughData: 'पर्याप्त डेटा नहीं',
+    crowdVeryLow: 'बहुत कम · आसानी से चढ़ें',
+    crowdLight: 'हल्की भीड़ (अनुमान)',
+    crowdSeatsLikely: 'सीट मिलने की संभावना',
+    crowdModerateEst: 'मध्यम भीड़ (अनुमान)',
+    hideExplanation: 'व्याख्या छुपाएं',
     stationsTitle: 'स्टेशन गाइड',
     nextBuses: 'अगली निर्धारित बसें (सैंपल)',
     accessibility: 'सुगम्यता',
@@ -205,7 +217,11 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     fareLabel: 'ભાડું',
     explainRisk: 'જોખમ સમજાવો',
     leftBehindTitle: 'બસ છૂટવાની શક્યતા',
-    notEnoughData: 'પૂરતો ડેટા નથી',
+    crowdVeryLow: 'ખૂબ ઓછી · સરળતાથી ચડો',
+    crowdLight: 'ઓછી ભીડ (અંદાજ)',
+    crowdSeatsLikely: 'સીટ મળવાની શક્યતા',
+    crowdModerateEst: 'મધ્યમ ભીડ (અંદાજ)',
+    hideExplanation: 'સમજૂતી છુપાવો',
     stationsTitle: 'સ્ટેશન માર્ગદર્શિકા',
     nextBuses: 'આગામી બસો (સેમ્પલ)',
     accessibility: 'સુગમતા',

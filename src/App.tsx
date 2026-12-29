@@ -1,12 +1,19 @@
-import { Bus, Camera, CreditCard, MapPin, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Bus, Camera, CreditCard, LogOut, MapPin, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminPage } from './components/nextbus/AdminPage';
 import { CardDemoPage } from './components/nextbus/CardDemoPage';
+import { LoginPage } from './components/nextbus/LoginPage';
 import { PlanPage } from './components/nextbus/PlanPage';
 import { ReportPage } from './components/nextbus/ReportPage';
 import { StationsPage } from './components/nextbus/StationsPage';
 import { createInitialSeedStore } from './data/nextbusSeed';
-import { initFirebaseAnalytics } from './lib/firebase';
+import {
+  auth,
+  initFirebaseAnalytics,
+  onAuthStateChanged,
+  signOutUser,
+  type User,
+} from './lib/firebase';
 import {
   loadFromFirestore,
   saveBarrierReportToFirestore,
@@ -93,6 +100,11 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const t = NB_I18N[lang];
 
+  // Auth entry gate: show sign-in / login page first until signed in
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
@@ -101,6 +113,20 @@ export default function App() {
       // ignore
     }
   }, [theme]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Store data (initialized with sample seed so UI paints cleanly, synced from /api/data)
   const initialSeed = useMemo(() => createInitialSeedStore(), []);
@@ -287,8 +313,63 @@ export default function App() {
     { code: 'gu', label: 'ગુ' },
   ];
 
+  const handleSignOut = useCallback(async () => {
+    try {
+      if (authUser) await signOutUser();
+    } catch {
+      // ignore
+    }
+    setAuthUser(null);
+    setPage('plan');
+  }, [authUser]);
+
+  const userDisplayLabel =
+    authUser?.displayName?.split(' ')[0] || authUser?.email?.split('@')[0] || 'Account';
+
+  const quotaBanner = mapsQuotaExceeded ? (
+    <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>{' '}
+        for instructions to update your account.
+      </span>
+    </div>
+  ) : null;
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F7F2] text-[#12355B] text-sm font-semibold">
+        {quotaBanner}
+        Loading AmdavadGo...
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <>
+        {quotaBanner}
+        <LoginPage
+          lang={lang}
+          onChangeLang={setLang}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          onAuthenticated={(user) => setAuthUser(user)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F7F2] text-[#1C1C1C]">
+      {quotaBanner}
       {/* Sticky civic top bar */}
       <header className="sticky top-0 z-40 bg-[#12355B] text-white border-b border-[#0E2947]">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
@@ -358,6 +439,18 @@ export default function App() {
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t.navAdmin}</span>
             </button>
+
+            {/* Sign out */}
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={`Sign out (${userDisplayLabel})`}
+              aria-label={`Sign out (${userDisplayLabel})`}
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-white/25 bg-transparent text-white hover:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden md:inline">{userDisplayLabel}</span>
+            </button>
           </div>
         </div>
 
@@ -388,6 +481,7 @@ export default function App() {
             onApplyParsedIntent={handleApplyParsedIntent}
             options={options}
             alerts={alerts}
+            isDark={theme === 'dark'}
           />
         )}
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialSeedStore } from '../data/nextbusSeed';
 import {
+  buildRiskExplanation,
   computeFare,
   computeLeftBehindForecast,
   computeRisk,
@@ -19,17 +20,60 @@ test('risk rule strictly follows >=10 Safe, 0..<10 Tight, <0 Likely late', () =>
   assert.deepEqual(computeRisk(-12), { risk: 'late', riskLabel: 'Likely late' });
 });
 
-test('Left-Behind Forecast shows Not enough data when fewer than 3 reports exist', () => {
+test('Left-Behind Forecast gives meaningful estimates when fewer than 3 reports exist', () => {
+  // 1 early "standing" report for Anjali at 9:00
   const few = computeLeftBehindForecast('anjali', 9, seed.crowdReports);
-  assert.equal(few.status, 'insufficient_data');
-  assert.equal(few.label, 'Not enough data');
+  assert.equal(few.status, 'estimated');
+  assert.equal(few.label, 'Light crowd (est.)');
+  assert.equal(few.level, 'low');
   assert.equal(few.chancePercent, null);
 
+  // 0 reports during off-peak quiet hour
+  const quiet = computeLeftBehindForecast('iskcon', 14, seed.crowdReports);
+  assert.equal(quiet.status, 'estimated');
+  assert.equal(quiet.label, 'Very low · Easy boarding');
+  assert.equal(quiet.level, 'low');
+
+  // 0 reports during peak hour
+  const peak = computeLeftBehindForecast('iskcon', 18, seed.crowdReports);
+  assert.equal(peak.status, 'estimated');
+  assert.equal(peak.label, 'Moderate (est.)');
+  assert.equal(peak.level, 'moderate');
+
+  // 0 reports during shoulder hour
+  const shoulder = computeLeftBehindForecast('iskcon', 8, seed.crowdReports);
+  assert.equal(shoulder.status, 'estimated');
+  assert.equal(shoulder.label, 'Light crowd (est.)');
+  assert.equal(shoulder.level, 'low');
+
+  // 3+ reports use exact rider percentage
   const enough = computeLeftBehindForecast('nehrunagar', 9, seed.crowdReports);
   assert.equal(enough.status, 'available');
+  assert.equal(enough.level, 'high');
   assert.equal(enough.totalReports, 6);
   assert.equal(enough.leftBehindCount, 3);
   assert.equal(enough.chancePercent, 50);
+});
+
+test('buildRiskExplanation returns crisp instant text without Not enough data', () => {
+  const options = planNextBusOptions({
+    fromStopId: 'rto',
+    toStopId: 'nehrunagar',
+    arriveByTime: '09:30',
+    timetable: seed.timetable,
+    crowdReports: seed.crowdReports,
+    comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
+  });
+  assert.ok(options.length >= 1);
+  const first = options[0];
+  const alt = options.find((o) => o.tripId !== first.tripId && o.risk === 'safe' && o.spareMins > first.spareMins) || null;
+  const en = buildRiskExplanation(first, alt, '09:30', 'en');
+  assert.ok(en.includes(`BRTS ${first.routeCode}`));
+  assert.ok(!/not enough data/i.test(en));
+  const hi = buildRiskExplanation(first, alt, '09:30', 'hi');
+  assert.ok(hi.includes(`BRTS ${first.routeCode}`));
+  const gu = buildRiskExplanation(first, alt, '09:30', 'gu');
+  assert.ok(gu.includes(`BRTS ${first.routeCode}`));
 });
 
 test('computeFare calculates expected sample BRTS tariffs', () => {

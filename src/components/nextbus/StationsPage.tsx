@@ -156,16 +156,14 @@ export function StationsPage({
             </div>
             <span
               className={`font-mono text-[15px] font-bold tabular-nums ${
-                forecast.status === 'insufficient_data'
-                  ? 'text-[#4B5563]'
-                  : (forecast.chancePercent ?? 0) >= 40
-                    ? 'text-[#B91C1C]'
-                    : (forecast.chancePercent ?? 0) >= 20
-                      ? 'text-[#B45309]'
-                      : 'text-[#15803D]'
+                forecast.level === 'high'
+                  ? 'text-[#B91C1C]'
+                  : forecast.level === 'moderate'
+                    ? 'text-[#B45309]'
+                    : 'text-[#15803D]'
               }`}
             >
-              {forecast.status === 'insufficient_data' ? t.notEnoughData : forecast.label}
+              {forecast.labelKey ? t[forecast.labelKey] : forecast.label}
             </span>
           </div>
 

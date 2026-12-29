@@ -82,11 +82,13 @@ export interface ComfortPreferences {
 }
 
 export interface LeftBehindForecast {
-  status: 'available' | 'insufficient_data';
+  status: 'available' | 'estimated';
+  level: 'low' | 'moderate' | 'high';
   totalReports: number;
   leftBehindCount: number;
   chancePercent: number | null;
   label: string;
+  labelKey?: 'crowdVeryLow' | 'crowdLight' | 'crowdSeatsLikely' | 'crowdModerateEst';
   note: string;
 }
 

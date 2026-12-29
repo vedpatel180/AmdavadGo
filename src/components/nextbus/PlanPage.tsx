@@ -18,6 +18,7 @@ import type {
   Lang,
   ServiceAlert,
 } from '../../types/nextbus';
+import { buildRiskExplanation } from '../../utils/nextbusEngine';
 import type { NextBusStrings } from '../../utils/nextbusI18n';
 import { RouteMap } from './RouteMap';
 
@@ -36,6 +37,7 @@ interface PlanPageProps {
   onApplyParsedIntent: (parsed: DeadlineGuardianResult) => void;
   options: BusOption[];
   alerts: ServiceAlert[];
+  isDark: boolean;
 }
 
 export function PlanPage({
@@ -53,6 +55,7 @@ export function PlanPage({
   onApplyParsedIntent,
   options,
   alerts,
+  isDark,
 }: PlanPageProps) {
   const [askText, setAskText] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -62,8 +65,8 @@ export function PlanPage({
   const [askMicPermission, setAskMicPermission] = useState(false);
   const [listening, setListening] = useState(false);
 
-  // Explain My Risk state keyed by tripId
-  const [explanations, setExplanations] = useState<Record<string, { loading: boolean; text?: string; error?: string }>>({});
+  // Explain My Risk toggle state keyed by tripId (rendered instantaneously)
+  const [expandedRiskIds, setExpandedRiskIds] = useState<Record<string, boolean>>({});
 
   const submitAskAI = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,74 +140,8 @@ export function PlanPage({
     rec.start();
   };
 
-  const handleExplainRisk = async (opt: BusOption) => {
-    const alternative =
-      options.find((o) => o.tripId !== opt.tripId && o.risk === 'safe') ||
-      options.find((o) => o.tripId !== opt.tripId) ||
-      null;
-
-    setExplanations((prev) => ({ ...prev, [opt.tripId]: { loading: true } }));
-
-    try {
-      const resp = await fetch('/api/ai/explain-risk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: lang,
-          arriveByTime,
-          selectedOption: {
-            route: `BRTS ${opt.routeCode} (${opt.label})`,
-            leaveBy: `${opt.leaveByDisplay} ${opt.leaveByPeriod}`,
-            arrive: opt.arriveTimeDisplay,
-            spareMins: opt.spareMins,
-            riskLabel: opt.riskLabel,
-            delayMins: opt.delayMins,
-            walkMins: opt.walkToStationMins,
-            leftBehindForecast: opt.forecast.label,
-          },
-          alternativeOption: alternative
-            ? {
-                route: `BRTS ${alternative.routeCode} (${alternative.label})`,
-                leaveBy: `${alternative.leaveByDisplay} ${alternative.leaveByPeriod}`,
-                arrive: alternative.arriveTimeDisplay,
-                spareMins: alternative.spareMins,
-                riskLabel: alternative.riskLabel,
-              }
-            : null,
-        }),
-      });
-      const data = (await resp.json()) as { explanation?: string; error?: string };
-      if (!resp.ok || !data.explanation) {
-        // Clear deterministic rule explanation if AI is unavailable
-        const ruleText =
-          opt.risk === 'safe'
-            ? `Safe because you arrive ${opt.spareMins} min before ${arriveByTime} (10+ min spare required).`
-            : opt.risk === 'tight'
-              ? `Tight because only ${opt.spareMins} min spare before ${arriveByTime}${opt.delayMins ? ` (includes ${opt.delayMins} min sample delay)` : ''}.${alternative ? ` Earlier alternative: BRTS ${alternative.routeCode} leaving at ${alternative.leaveByDisplay} ${alternative.leaveByPeriod}.` : ''}`
-              : `Likely late by ${Math.abs(opt.spareMins)} min past ${arriveByTime}.${alternative ? ` Switch to BRTS ${alternative.routeCode} leaving at ${alternative.leaveByDisplay} ${alternative.leaveByPeriod}.` : ''}`;
-        setExplanations((prev) => ({
-          ...prev,
-          [opt.tripId]: {
-            loading: false,
-            text: ruleText,
-            error: data.error ? `AI note: ${data.error}` : undefined,
-          },
-        }));
-      } else {
-        setExplanations((prev) => ({
-          ...prev,
-          [opt.tripId]: { loading: false, text: data.explanation },
-        }));
-      }
-    } catch {
-      setExplanations((prev) => ({
-        ...prev,
-        [opt.tripId]: {
-          loading: false,
-          text: `Rule check: ${opt.spareMins >= 0 ? `${opt.spareMins} min spare` : `${Math.abs(opt.spareMins)} min late`} vs ${arriveByTime}.`,
-        },
-      }));
-    }
+  const handleExplainRisk = (opt: BusOption) => {
+    setExpandedRiskIds((prev) => ({ ...prev, [opt.tripId]: !prev[opt.tripId] }));
   };
 
   const renderRiskBadge = (opt: BusOption) => {
@@ -477,8 +414,14 @@ export function PlanPage({
               </div>
             ) : (
               options.map((opt, idx) => {
-                const exp = explanations[opt.tripId];
+                const isExpanded = Boolean(expandedRiskIds[opt.tripId]);
                 const isBest = idx === 0;
+                const forecastLabel = opt.forecast.labelKey ? t[opt.forecast.labelKey] : opt.forecast.label;
+                const alternative =
+                  options.find((o) => o.tripId !== opt.tripId && o.risk === 'safe' && o.spareMins > opt.spareMins) ||
+                  options.find((o) => o.tripId !== opt.tripId && o.risk === 'safe') ||
+                  options.find((o) => o.tripId !== opt.tripId) ||
+                  null;
                 return (
                   <article
                     key={opt.tripId}
@@ -554,39 +497,36 @@ export function PlanPage({
                       </span>
                       <span
                         className={`font-mono font-bold tabular-nums ${
-                          opt.forecast.status === 'insufficient_data'
-                            ? 'text-[#4B5563]'
-                            : (opt.forecast.chancePercent ?? 0) >= 40
-                              ? 'text-[#B91C1C]'
-                              : (opt.forecast.chancePercent ?? 0) >= 20
-                                ? 'text-[#B45309]'
-                                : 'text-[#15803D]'
+                          opt.forecast.level === 'high'
+                            ? 'text-[#B91C1C]'
+                            : opt.forecast.level === 'moderate'
+                              ? 'text-[#B45309]'
+                              : 'text-[#15803D]'
                         }`}
                       >
-                        {opt.forecast.status === 'insufficient_data' ? t.notEnoughData : opt.forecast.label}
+                        {forecastLabel}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#525866] -mt-1.5">
-                      {opt.forecast.note} Predicted from anonymous rider reports.
+                      {opt.forecast.status === 'available'
+                        ? `${opt.forecast.note} Predicted from anonymous rider reports.`
+                        : opt.forecast.note}
                     </p>
 
-                    {/* Explain My Risk */}
+                    {/* Explain My Risk (instantaneous deterministic summary) */}
                     <div className="pt-1">
                       <button
                         type="button"
+                        aria-expanded={isExpanded}
                         onClick={() => handleExplainRisk(opt)}
-                        disabled={exp?.loading}
                         className="min-h-[40px] px-3 rounded-[6px] border border-[#12355B] text-[#12355B] hover:bg-[#12355B] hover:text-white text-[13px] font-semibold transition-colors cursor-pointer"
                       >
-                        {exp?.loading ? 'Explaining...' : t.explainRisk}
+                        {isExpanded ? t.hideExplanation : t.explainRisk}
                       </button>
 
-                      {exp?.text && (
+                      {isExpanded && (
                         <div className="mt-2 p-3 rounded-[6px] bg-[#F0F4F8] border border-[#CBD5E1] text-[13px] text-[#1C1C1C] leading-relaxed">
-                          {exp.text}
-                          {exp.error && (
-                            <div className="mt-1 text-[11px] text-[#4B5563]">{exp.error}</div>
-                          )}
+                          {buildRiskExplanation(opt, alternative, arriveByTime, lang, forecastLabel)}
                         </div>
                       )}
                     </div>
@@ -597,12 +537,13 @@ export function PlanPage({
           </section>
         </div>
 
-        {/* Right Column (Desktop): Leaflet OpenStreetMap */}
-        <aside className="lg:sticky lg:top-[100px] h-[340px] lg:h-[calc(100dvh-212px)] min-h-[340px]">
+        {/* Right Column (Desktop): Google Maps */}
+        <aside className="lg:sticky lg:top-[100px] h-[340px] lg:h-[calc(100dvh-268px)] min-h-[340px]">
           <RouteMap
             lang={lang}
             fromStopId={fromStopId}
             toStopId={toStopId}
+            isDark={isDark}
             onSelectStop={(id) => {
               if (STATION_MAP[id]) {
                 if (id !== fromStopId) onChangeTo(id);
@@ -610,7 +551,7 @@ export function PlanPage({
             }}
           />
           <p className="mt-2 text-[11px] text-[#4B5563]">
-            Map tiles &copy; OpenStreetMap contributors. Station markers reflect sample BRTS Route 1 geometry.
+            Powered by Google Maps. Station markers reflect sample BRTS geometry.
           </p>
         </aside>
       </div>
