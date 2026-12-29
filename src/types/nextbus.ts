@@ -104,8 +104,26 @@ export interface LeftBehindForecast {
   note: string;
 }
 
+export type ServiceNetworkBadge = 'BRTS' | 'AMTS' | 'BRTS + AMTS';
+
+export interface BusRouteLeg {
+  network: 'BRTS' | 'AMTS';
+  routeCode: string;
+  routeName: string;
+  fromStopName: string;
+  toStopName: string;
+  boardTimeDisplay: string;
+  arriveTimeDisplay: string;
+  travelMins: number;
+  fareInr: number;
+  isAC: boolean;
+  transferWalkMins?: number;
+  transferWaitMins?: number;
+}
+
 export interface BusOption {
   tripId: string;
+  network?: ServiceNetworkBadge;
   routeCode: string;
   label: string;
   direction: 'south' | 'north';
@@ -135,6 +153,8 @@ export interface BusOption {
   forecast: LeftBehindForecast;
   comfortScore: number;
   comfortNotes: string[];
+  legs?: BusRouteLeg[];
+  transferSummary?: string;
 }
 
 export interface RfidCardState {

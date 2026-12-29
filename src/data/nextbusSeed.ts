@@ -213,7 +213,10 @@ const EXTRA_STATION_DATA: ExtraStationTuple[] = [
   ['parasnagar', 'Parasnagar', 'पारसनगर', 'પારસનગર', 23.0522, 72.5349, 'Naranpura West', 3, true, false],
   ['bhavsar_hostel', 'Bhavsar Hostel', 'भावसर हॉस्टल', 'ભાવસાર હોસ્ટેલ', 23.0572, 72.5608, 'Nava Vadaj Link', 3, true, false],
 
-  // Sola / Science City / Gota Corridor
+  // Sola / Science City / Gota / GIFT City Corridor
+  ['gota', 'Gota Cross Road', 'गोता चौराहा', 'ગોતા ચાર રસ્તા', 23.0989, 72.5290, 'SG Highway North (AMTS 52/77/501)', 3, true, false],
+  ['gift_city', 'GIFT City Gate', 'गिफ्ट सिटी गेट', 'ગિફ્ટ સિટી ગેટ', 23.1640, 72.6838, 'SP Ring Rd / GIFT City (AMTS 66)', 4, true, true],
+  ['science_city', 'Science City', 'साइंस सिटी', 'સાયન્સ સિટી', 23.0772, 72.5015, 'Gujarat Science City (AMTS 40/52/151)', 4, true, false],
   ['sola_bhagwat', 'Sola Bhagwat', 'सोला भागवत', 'સોલા ભાગવત', 23.0768, 72.5231, 'Sola SG Highway', 4, true, false],
   ['science_city_approach', 'Science City Approach', 'साइंस सिटी एप्रोच', 'સાયન્સ સિટી એપ્રોચ', 23.0706, 72.5179, 'Science City Circle', 4, true, false],
   ['sola_bridge', 'Sola Cross Road', 'सोला क्रॉस रोड', 'સોલા ક્રોસ રોડ', 23.0619, 72.5305, 'Sola Flyover Junction', 4, true, false],

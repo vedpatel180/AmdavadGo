@@ -111,3 +111,30 @@ test('Comfort Route ranks AC option above Non-AC when preferAC is selected', () 
   assert.ok(options.length >= 1);
   assert.equal(options[0].isAC, true);
 });
+
+test('planNextBusOptions includes AMTS options and Combined BRTS+AMTS routes', () => {
+  // Direct AMTS + BRTS corridor (e.g. Gota to Kalupur Railway Station)
+  const gotaKalupur = planNextBusOptions({
+    fromStopId: 'gota',
+    toStopId: 'kalupur_rly',
+    arriveByTime: '10:00',
+    timetable: seed.timetable,
+    crowdReports: seed.crowdReports,
+    comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
+  });
+  assert.ok(gotaKalupur.some((o) => o.network === 'AMTS'), 'Expected direct AMTS route options for Gota → Kalupur');
+
+  // Combined BRTS + AMTS transfer trip (e.g. Maninagar to GIFT City Gate)
+  const combo = planNextBusOptions({
+    fromStopId: 'maninagar',
+    toStopId: 'gift_city',
+    arriveByTime: '10:00',
+    timetable: seed.timetable,
+    crowdReports: seed.crowdReports,
+    comfort: { lessWalking: false, noStairs: false, preferAC: false, preferSeats: false },
+  });
+  const combinedOpt = combo.find((o) => o.network === 'BRTS + AMTS');
+  assert.ok(combinedOpt, 'Expected a combined BRTS + AMTS route from Maninagar to GIFT City Gate');
+  assert.equal(combinedOpt.legs?.length, 2);
+  assert.notEqual(combinedOpt.legs?.[0].network, combinedOpt.legs?.[1].network);
+});

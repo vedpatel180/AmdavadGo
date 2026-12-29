@@ -1,11 +1,13 @@
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
   CheckCircle2,
   Clock,
   Info,
   Mic,
   MicOff,
+  Repeat,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -63,6 +65,7 @@ export function PlanPage({
   const [askText, setAskText] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ kind: 'info' | 'question' | 'error'; text: string } | null>(null);
+  const [modeFilter, setModeFilter] = useState<'all' | 'brts' | 'amts' | 'combined'>('all');
 
   // Voice privacy prompt
   const [askMicPermission, setAskMicPermission] = useState(false);
@@ -289,54 +292,58 @@ export function PlanPage({
             </form>
 
             <div className="border-t border-[#E5E7E2] pt-4 space-y-3">
-              {/* From / To / Swap */}
-              <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
-                <div className="space-y-2.5 min-w-0">
-                  <div>
-                    <label htmlFor="nb-from" className="block text-[12px] font-semibold text-[#12355B] mb-1">
-                      {t.from}
-                    </label>
-                    <select
-                      id="nb-from"
-                      value={fromStopId}
-                      onChange={(e) => onChangeFrom(e.target.value)}
-                      className="w-full min-h-[46px] px-3 rounded-[6px] border border-[#CBD0C8] bg-white text-[15px] font-medium text-[#1C1C1C]"
-                    >
-                      {STATIONS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {getStationName(s, lang)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="nb-to" className="block text-[12px] font-semibold text-[#12355B] mb-1">
-                      {t.to}
-                    </label>
-                    <select
-                      id="nb-to"
-                      value={toStopId}
-                      onChange={(e) => onChangeTo(e.target.value)}
-                      className="w-full min-h-[46px] px-3 rounded-[6px] border border-[#CBD0C8] bg-white text-[15px] font-medium text-[#1C1C1C]"
-                    >
-                      {STATIONS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {getStationName(s, lang)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              {/* From / Swap / To */}
+              <div className="space-y-2">
+                <div>
+                  <label htmlFor="nb-from" className="block text-[12px] font-semibold text-[#12355B] mb-1">
+                    {t.from}
+                  </label>
+                  <select
+                    id="nb-from"
+                    value={fromStopId}
+                    onChange={(e) => onChangeFrom(e.target.value)}
+                    className="w-full min-h-[46px] px-3 rounded-[6px] border border-[#CBD0C8] bg-white text-[15px] font-medium text-[#1C1C1C]"
+                  >
+                    {STATIONS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {getStationName(s, lang)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={onSwap}
-                  aria-label="Swap stations"
-                  className="min-h-[46px] min-w-[46px] mt-5 inline-flex items-center justify-center rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2] text-[#12355B] hover:bg-[#E8ECEF] cursor-pointer"
-                >
-                  <ArrowUpDown className="h-5 w-5" />
-                </button>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <div className="flex-1 border-t border-[#E5E7E2]" />
+                  <button
+                    type="button"
+                    onClick={onSwap}
+                    aria-label="Swap stations"
+                    title="Swap stations"
+                    className="min-h-[38px] min-w-[44px] px-3 inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2] text-[#12355B] hover:bg-[#E8ECEF] text-[12px] font-semibold cursor-pointer"
+                  >
+                    <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+                    <span>Swap</span>
+                  </button>
+                  <div className="flex-1 border-t border-[#E5E7E2]" />
+                </div>
+
+                <div>
+                  <label htmlFor="nb-to" className="block text-[12px] font-semibold text-[#12355B] mb-1">
+                    {t.to}
+                  </label>
+                  <select
+                    id="nb-to"
+                    value={toStopId}
+                    onChange={(e) => onChangeTo(e.target.value)}
+                    className="w-full min-h-[46px] px-3 rounded-[6px] border border-[#CBD0C8] bg-white text-[15px] font-medium text-[#1C1C1C]"
+                  >
+                    {STATIONS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {getStationName(s, lang)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Arrive by */}
@@ -407,18 +414,89 @@ export function PlanPage({
 
           {/* Results List */}
           <section aria-label="Bus options" className="space-y-3">
+            {options.length > 0 && fromStopId !== toStopId && (
+              <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Transit mode filter">
+                  {(
+                    [
+                      { id: 'all', label: `All (${options.length})` },
+                      { id: 'brts', label: `BRTS (${options.filter((o) => (o.network || 'BRTS') === 'BRTS').length})` },
+                      { id: 'amts', label: `AMTS (${options.filter((o) => o.network === 'AMTS').length})` },
+                      { id: 'combined', label: `BRTS + AMTS (${options.filter((o) => o.network === 'BRTS + AMTS').length})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setModeFilter(tab.id)}
+                      aria-pressed={modeFilter === tab.id}
+                      className={`min-h-[34px] px-2.5 rounded-[5px] text-[12px] font-semibold border transition-colors cursor-pointer ${
+                        modeFilter === tab.id
+                          ? 'bg-[#12355B] text-white border-[#12355B]'
+                          : 'bg-[#F7F7F2] text-[#1C1C1C] border-[#CBD0C8] hover:border-[#12355B]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {(() => {
+                  const bestCombo = options.find((o) => o.network === 'BRTS + AMTS');
+                  const bestOverall = options[0];
+                  if (!bestOverall) return null;
+                  const net = bestOverall.network || 'BRTS';
+                  return (
+                    <div className="px-2.5 py-2 rounded-[6px] bg-[#FFF8EB] border border-[#F28C28]/45 text-[12px] text-[#1C1C1C] flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-[#12355B]">Best route: </span>
+                        <span className="font-semibold">
+                          {net === 'BRTS + AMTS' ? bestOverall.routeCode : `${net} ${bestOverall.routeCode}`}
+                        </span>{' '}
+                        ({bestOverall.totalTripMins} min total · ₹{bestOverall.fareInr})
+                      </div>
+                      {bestCombo && bestCombo.tripId !== bestOverall.tripId && (
+                        <button
+                          type="button"
+                          onClick={() => setModeFilter('combined')}
+                          className="text-[11px] font-bold text-[#12355B] underline cursor-pointer"
+                        >
+                          See BRTS + AMTS combo ({bestCombo.routeCode})
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             {fromStopId === toStopId ? (
               <div className="p-4 rounded-[8px] bg-white border border-[#D4D8D2] text-[14px] text-[#4B5563]">
                 Choose two different stations to calculate Leave-by times.
               </div>
             ) : options.length === 0 ? (
               <div className="p-4 rounded-[8px] bg-white border border-[#D4D8D2] text-[14px] text-[#4B5563]">
-                No sample BRTS buses arrive close to <span className="font-mono font-bold">{arriveByTime}</span>. Try 09:30, 10:00, or 18:30.
+                No sample BRTS or AMTS buses arrive close to <span className="font-mono font-bold">{arriveByTime}</span>. Try 09:30, 10:00, or 18:30.
               </div>
-            ) : (
-              options.map((opt, idx) => {
+            ) : (() => {
+              const filteredOptions = options.filter((o) => {
+                const net = o.network || 'BRTS';
+                if (modeFilter === 'brts') return net === 'BRTS';
+                if (modeFilter === 'amts') return net === 'AMTS';
+                if (modeFilter === 'combined') return net === 'BRTS + AMTS';
+                return true;
+              });
+              if (filteredOptions.length === 0) {
+                return (
+                  <div className="p-4 rounded-[8px] bg-white border border-[#D4D8D2] text-[14px] text-[#4B5563]">
+                    No routes matched the <strong className="uppercase">{modeFilter}</strong> filter for this corridor. Switch back to <strong>All</strong> to view available buses.
+                  </div>
+                );
+              }
+              return filteredOptions.map((opt, idx) => {
                 const isExpanded = Boolean(expandedRiskIds[opt.tripId]);
                 const isBest = idx === 0;
+                const net = opt.network || 'BRTS';
                 const forecastLabel = opt.forecast.labelKey ? t[opt.forecast.labelKey] : opt.forecast.label;
                 const alternative =
                   options.find((o) => o.tripId !== opt.tripId && o.risk === 'safe' && o.spareMins > opt.spareMins) ||
@@ -458,10 +536,21 @@ export function PlanPage({
 
                     {/* Route, Bus Time, Fare */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E7E2] text-[13px]">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-[4px] bg-[#12355B] text-white font-mono text-[12px] font-bold">
-                          BRTS {opt.routeCode}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {net === 'BRTS + AMTS' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#F28C28] text-[#12355B] font-mono text-[12px] font-bold">
+                            <Repeat className="h-3 w-3" aria-hidden="true" />
+                            <span>{opt.routeCode}</span>
+                          </span>
+                        ) : net === 'AMTS' ? (
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#F28C28] text-[#12355B] font-mono text-[12px] font-bold">
+                            AMTS {opt.routeCode}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#12355B] text-white font-mono text-[12px] font-bold">
+                            BRTS {opt.routeCode}
+                          </span>
+                        )}
                         <span className="font-semibold text-[#1C1C1C]">
                           {opt.label}
                         </span>
@@ -484,6 +573,34 @@ export function PlanPage({
                       <span>· {opt.travelMins} min ride</span>
                       <span>· {opt.walkToStationMins}m walk</span>
                     </div>
+
+                    {/* Multi-leg BRTS + AMTS transfer breakdown */}
+                    {opt.legs && opt.legs.length > 1 && (
+                      <div className="p-2.5 rounded-[6px] bg-[#F7F7F2] border border-[#E5E7E2] space-y-1.5 text-[12px]">
+                        <div className="font-bold text-[#12355B]">Combined BRTS + AMTS Itinerary</div>
+                        {opt.legs.map((leg, legIdx) => (
+                          <div key={`${leg.routeCode}_${legIdx}`} className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                                  leg.network === 'AMTS'
+                                    ? 'bg-[#F28C28] text-[#12355B]'
+                                    : 'bg-[#12355B] text-white'
+                                }`}
+                              >
+                                {leg.network} {leg.routeCode}
+                              </span>
+                              <span className="font-medium text-[#1C1C1C]">
+                                {leg.fromStopName} <ArrowRight className="inline h-3 w-3 mx-0.5" aria-hidden="true" /> {leg.toStopName}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-[#4B5563]">
+                              {leg.boardTimeDisplay}–{leg.arriveTimeDisplay} · ₹{leg.fareInr}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Comfort Notes */}
                     {opt.comfortNotes.length > 0 && (
@@ -535,8 +652,8 @@ export function PlanPage({
                     </div>
                   </article>
                 );
-              })
-            )}
+              });
+            })()}
           </section>
         </div>
 
