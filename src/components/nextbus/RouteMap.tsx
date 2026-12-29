@@ -104,17 +104,25 @@ function buildBusMarkerIcon(bus: LiveBusTelemetry, isSelected: boolean, isDark: 
     'white-space:nowrap',
     'display:inline-flex',
     'align-items:center',
-    'gap:3px',
+    'gap:4px',
     'cursor:pointer',
     'transform:translate(-50%,-50%)',
   ].join(';');
 
-  const arrow = document.createElement('span');
-  arrow.textContent = '▲';
-  arrow.style.cssText = `font-size:8px;display:inline-block;transform:rotate(${Math.round(bus.headingDeg)}deg);`;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '10');
+  svg.setAttribute('height', '10');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = `flex-shrink:0;transform:rotate(${Math.round(bus.headingDeg - 45)}deg);fill:currentColor;stroke:currentColor;stroke-width:2;stroke-linejoin:round;`;
+  const poly = document.createElementNS(svgNS, 'polygon');
+  poly.setAttribute('points', '3 11 22 2 13 21 11 13 3 11');
+  svg.appendChild(poly);
+
   const code = document.createElement('span');
   code.textContent = bus.routeCode;
-  btn.appendChild(arrow);
+  btn.appendChild(svg);
   btn.appendChild(code);
 
   return L.divIcon({
@@ -125,7 +133,7 @@ function buildBusMarkerIcon(bus: LiveBusTelemetry, isSelected: boolean, isDark: 
   });
 }
 
-/** Interactive OpenStreetMap/Leaflet street map used when Google Maps key is unavailable or restricted. */
+/** Interactive CARTO Voyager / OpenStreetMap Leaflet map styled to match the clean Google Maps preview. */
 function LeafletCorridorMap({
   lang,
   fromStopId,
@@ -160,7 +168,7 @@ function LeafletCorridorMap({
   const userLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFitKeyRef = useRef<string>('');
 
-  // Initialize Leaflet map once
+  // Initialize Leaflet map once with clean CARTO Voyager tiles (falls back to OSM on error)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -170,22 +178,24 @@ function LeafletCorridorMap({
       zoom: 12,
       zoomControl: false,
     });
-    L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    });
+    const voyagerTiles = L.tileLayer(
+      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+      {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        maxZoom: 19,
+      },
+    );
     let fallbackAdded = false;
-    osmTiles.on('tileerror', () => {
+    voyagerTiles.on('tileerror', () => {
       if (fallbackAdded) return;
       fallbackAdded = true;
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19,
       }).addTo(map);
     });
-    osmTiles.addTo(map);
+    voyagerTiles.addTo(map);
 
     routeLayerRef.current = L.layerGroup().addTo(map);
     busLayerRef.current = L.layerGroup().addTo(map);
@@ -220,22 +230,24 @@ function LeafletCorridorMap({
     const coreLatLngs = STATIONS.slice(0, 8).map((s) => [s.lat, s.lng] as [number, number]);
     L.polyline(coreLatLngs, {
       color: isDark ? '#71717A' : '#12355B',
-      opacity: 0.42,
-      weight: 3.5,
+      opacity: isDark ? 0.55 : 0.4,
+      weight: 4,
     }).addTo(layer);
 
     const boundsPts: Array<[number, number]> = [];
     const fromStop = fromStopId ? resolveCoord(fromStopId) : null;
     const toStop = toStopId ? resolveCoord(toStopId) : null;
+    const hasTransfers = Boolean(activeOption?.transferPoints?.length);
 
-    // Active route polylines (multi-modal leg colors or direct corridor)
+    // Active route polylines styled cleanly to match Google Maps RouteOverlays
     if (activeOption?.legs?.length) {
       for (const leg of activeOption.legs) {
         const pts = getLegWaypoints(leg.fromStopId, leg.toStopId, leg.routeCode, leg.network);
         if (pts.length >= 2) {
           pts.forEach((p) => boundsPts.push(p));
-          const color =
-            leg.network === 'METRO'
+          const color = hasTransfers
+            ? '#0F766E'
+            : leg.network === 'METRO'
               ? '#0F766E'
               : leg.network === 'AMTS'
                 ? '#D97706'
@@ -248,7 +260,7 @@ function LeafletCorridorMap({
                     : '#F28C28';
           L.polyline(pts, {
             color,
-            weight: leg.network === 'WALK' ? 3.5 : 5.5,
+            weight: leg.network === 'WALK' ? 3.5 : 5,
             opacity: leg.network === 'WALK' ? 0.85 : 0.95,
             dashArray: leg.network === 'WALK' ? '6 6' : undefined,
           }).addTo(layer);
@@ -269,7 +281,7 @@ function LeafletCorridorMap({
       segLatLngs.forEach((p) => boundsPts.push(p));
       L.polyline(segLatLngs, {
         color: isDark ? '#F97316' : '#F28C28',
-        weight: 5.5,
+        weight: 5,
         opacity: 0.95,
       }).addTo(layer);
     }
@@ -285,7 +297,7 @@ function LeafletCorridorMap({
       }
     }
 
-    // Station markers
+    // Station markers (hover-only tooltips matching Google Maps view cleanly without label clutter)
     const renderedIds = new Set<string>();
     for (const st of STATIONS) {
       renderedIds.add(st.id);
@@ -296,7 +308,7 @@ function LeafletCorridorMap({
       const isCore = st.order < 8;
 
       const marker = L.circleMarker([st.lat, st.lng], {
-        radius: isFrom || isTo ? 8 : transferHit ? 7.5 : isSelected ? 7 : isCore ? 4.5 : 3.2,
+        radius: isFrom || isTo ? 9 : transferHit ? 9 : isSelected ? 8 : isCore ? 5.5 : 4,
         fillColor: isFrom
           ? isDark
             ? '#FAFAFA'
@@ -311,21 +323,15 @@ function LeafletCorridorMap({
                 ? '#FFFFFF'
                 : '#FDBA74',
         color: isFrom || isTo || transferHit ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B',
-        weight: isFrom || isTo || transferHit ? 2.5 : 1.5,
+        weight: isFrom || isTo || transferHit ? 3 : 1.5,
         fillOpacity: 1,
       });
 
       const label = getStationName(st, lang);
-      if (isFrom || isTo || transferHit) {
-        marker.bindTooltip(transferHit ? `⇄ ${label}` : label, {
-          permanent: true,
-          direction: 'top',
-          offset: [0, -8],
-          opacity: 0.96,
-        });
-      } else {
-        marker.bindTooltip(label, { direction: 'top', offset: [0, -6] });
-      }
+      marker.bindTooltip(transferHit ? `Transfer: ${transferHit.instruction}` : label, {
+        direction: 'top',
+        offset: [0, -8],
+      });
       marker.on('click', () => onSelectStop?.(st.id));
       marker.addTo(layer);
     }
@@ -334,25 +340,24 @@ function LeafletCorridorMap({
     for (const [id, tp] of transferMap.entries()) {
       if (renderedIds.has(id)) continue;
       const marker = L.circleMarker([tp.lat, tp.lng], {
-        radius: 7.5,
+        radius: 9,
         fillColor: '#0F766E',
         color: '#FFFFFF',
-        weight: 2.5,
+        weight: 3,
         fillOpacity: 1,
       });
-      marker.bindTooltip(`⇄ ${tp.name}`, {
-        permanent: true,
+      marker.bindTooltip(`Transfer: ${tp.name}`, {
         direction: 'top',
         offset: [0, -8],
-        opacity: 0.96,
       });
       marker.addTo(layer);
     }
 
+    // Keep city-wide framing (maxZoom 12) so deployed viewport matches AI Studio Google Maps view
     const fitKey = `${fromStopId || ''}|${toStopId || ''}|${activeOption?.tripId || ''}`;
     if (boundsPts.length >= 2 && lastFitKeyRef.current !== fitKey) {
       lastFitKeyRef.current = fitKey;
-      map.fitBounds(boundsPts, { padding: [44, 44], maxZoom: 14 });
+      map.fitBounds(boundsPts, { padding: [64, 64], maxZoom: 12 });
     }
   }, [lang, fromStopId, toStopId, selectedStopId, activeOption, isDark, onSelectStop]);
 
@@ -397,7 +402,33 @@ function LeafletCorridorMap({
     map.setView([userPos.lat, userPos.lng], 13);
   }, [userPos?.lat, userPos?.lng]);
 
-  return <div ref={containerRef} className="relative w-full h-full min-h-[280px] z-0" aria-label="Ahmedabad interactive street route map with live bus GPS markers" />;
+  return (
+    <div className="relative w-full h-full min-h-[280px]">
+      <div
+        ref={containerRef}
+        className="relative w-full h-full min-h-[280px] z-0"
+        aria-label="Ahmedabad interactive street route map with live bus GPS markers"
+      />
+      <div className="absolute bottom-7 right-2.5 z-[1100] flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={() => mapRef.current?.zoomIn()}
+          aria-label="Zoom in"
+          className="h-9 w-9 rounded-full bg-white dark:bg-[#18181B] border border-[#CBD0C8] dark:border-[#323238] text-[#12355B] dark:text-[#FAFAFA] text-[16px] font-bold shadow-md hover:bg-[#F7F7F2] dark:hover:bg-[#27272A] inline-flex items-center justify-center cursor-pointer"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={() => mapRef.current?.zoomOut()}
+          aria-label="Zoom out"
+          className="h-9 w-9 rounded-full bg-white dark:bg-[#18181B] border border-[#CBD0C8] dark:border-[#323238] text-[#12355B] dark:text-[#FAFAFA] text-[16px] font-bold shadow-md hover:bg-[#F7F7F2] dark:hover:bg-[#27272A] inline-flex items-center justify-center cursor-pointer"
+        >
+          −
+        </button>
+      </div>
+    </div>
+  );
 }
 
 interface RouteOverlaysProps {
@@ -887,7 +918,7 @@ export function RouteMap({
       )}
 
       {locMsg && !selectedBus && (
-        <div className="absolute bottom-8 right-2.5 z-[1100] px-2.5 py-1.5 bg-white/95 border border-[#CBD0C8] rounded-[4px] text-[11px] font-medium text-[#1C1C1C] shadow-sm">
+        <div className="absolute bottom-3 left-2.5 z-[1100] px-2.5 py-1.5 bg-white/95 border border-[#CBD0C8] rounded-[4px] text-[11px] font-medium text-[#1C1C1C] shadow-sm">
           {locMsg}
         </div>
       )}

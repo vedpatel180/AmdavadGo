@@ -150,7 +150,19 @@ export function useLiveBuses(enabled: boolean, timetable?: TimetableTrip[]): Use
         }
       });
       source.onerror = () => {
-        if (!closed) setSourceMode('local');
+        fetch('/api/buses/live')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: GpsPayload | null) => {
+            if (!closed && data && Array.isArray(data.buses) && data.buses.length > 0) {
+              lastServerMsgMsRef.current = Date.now();
+              applyUpdate(data, 'server');
+            } else if (!closed) {
+              setSourceMode('local');
+            }
+          })
+          .catch(() => {
+            if (!closed) setSourceMode('local');
+          });
       };
     }
 
@@ -158,14 +170,37 @@ export function useLiveBuses(enabled: boolean, timetable?: TimetableTrip[]): Use
     const fallbackTimer = window.setInterval(() => {
       if (closed) return;
       if (Date.now() - lastServerMsgMsRef.current > 3500) {
-        const now = Date.now();
-        applyUpdate(
-          {
-            buses: computeLiveBusPositions(effectiveTimetable, now),
-            updatedAt: new Date(now).toISOString(),
-          },
-          'local',
-        );
+        fetch('/api/buses/live')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: GpsPayload | null) => {
+            if (!closed && data && Array.isArray(data.buses) && data.buses.length > 0) {
+              lastServerMsgMsRef.current = Date.now();
+              applyUpdate(data, 'server');
+              return;
+            }
+            if (!closed) {
+              const now = Date.now();
+              applyUpdate(
+                {
+                  buses: computeLiveBusPositions(effectiveTimetable, now),
+                  updatedAt: new Date(now).toISOString(),
+                },
+                'local',
+              );
+            }
+          })
+          .catch(() => {
+            if (!closed) {
+              const now = Date.now();
+              applyUpdate(
+                {
+                  buses: computeLiveBusPositions(effectiveTimetable, now),
+                  updatedAt: new Date(now).toISOString(),
+                },
+                'local',
+              );
+            }
+          });
       }
     }, 2000);
 
