@@ -27,8 +27,21 @@ export function StationsPage({
   onPlanFromStation,
 }: StationsPageProps) {
   const [refTime, setRefTime] = useState('08:55');
+  const [searchQuery, setSearchQuery] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
   const [reportSavedMsg, setReportSavedMsg] = useState<string | null>(null);
+
+  const filteredStations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return STATIONS;
+    return STATIONS.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.nameHi.toLowerCase().includes(q) ||
+        s.nameGu.toLowerCase().includes(q) ||
+        s.landmark.toLowerCase().includes(q),
+    );
+  }, [searchQuery]);
 
   const station = STATION_MAP[selectedStationId] || STATIONS[0];
   const refHour = Math.min(23, Math.max(0, Number(refTime.split(':')[0] || 9)));
@@ -66,14 +79,28 @@ export function StationsPage({
   return (
     <div className="max-w-4xl mx-auto px-4 py-4 pb-24 space-y-4">
       <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-4">
-        <h1 className="text-[22px] font-bold text-[#12355B]">{t.stationsTitle}</h1>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h1 className="text-[22px] font-bold text-[#12355B]">{t.stationsTitle}</h1>
+          <span className="text-[12px] font-mono font-semibold text-[#4B5563]">
+            {filteredStations.length} / {STATIONS.length} stations
+          </span>
+        </div>
         <p className="text-[13px] text-[#4B5563] mt-0.5">
-          Select a station on sample BRTS Route 1 to check buses, accessibility, and last-mile options.
+          Search or select any Ahmedabad BRTS station to check buses, accessibility, and last-mile options.
         </p>
 
-        {/* Station selector buttons */}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {STATIONS.map((s) => {
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search station (e.g. ISKCON, Bopal, Kalupur, Naroda...)"
+          aria-label="Search BRTS station"
+          className="mt-3 w-full min-h-[44px] px-3 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2] text-[14px] text-[#1C1C1C] placeholder:text-[#6B7280]"
+        />
+
+        {/* Scrollable station selector */}
+        <div className="mt-3 max-h-[210px] overflow-y-auto pr-1 flex flex-wrap gap-2">
+          {filteredStations.map((s) => {
             const active = s.id === station.id;
             return (
               <button
@@ -84,7 +111,7 @@ export function StationsPage({
                   onSelectStation(s.id);
                   setReportSavedMsg(null);
                 }}
-                className={`min-h-[42px] px-3 rounded-[6px] border text-[13px] font-semibold cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-3 rounded-[6px] border text-[13px] font-semibold cursor-pointer transition-colors ${
                   active
                     ? 'bg-[#12355B] text-white border-[#12355B]'
                     : 'bg-[#F7F7F2] text-[#1C1C1C] border-[#CBD0C8] hover:border-[#12355B]'
@@ -94,6 +121,9 @@ export function StationsPage({
               </button>
             );
           })}
+          {filteredStations.length === 0 && (
+            <p className="text-[13px] text-[#4B5563] py-2">No stations match “{searchQuery}”.</p>
+          )}
         </div>
       </div>
 

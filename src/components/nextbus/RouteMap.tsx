@@ -60,25 +60,30 @@ export function RouteMap({
 
     group.clearLayers();
 
-    const fullCoords: [number, number][] = STATIONS.map((s) => [s.lat, s.lng]);
-    L.polyline(fullCoords, {
+    const coreCoords: [number, number][] = STATIONS.slice(0, 8).map((s) => [s.lat, s.lng]);
+    L.polyline(coreCoords, {
       color: '#12355B',
       weight: 4,
-      opacity: 0.45,
+      opacity: 0.4,
     }).addTo(group);
 
-    // Highlight active trip segment in orange
+    // Highlight active trip segment in orange (works for any of the city-wide BRTS stations)
     if (fromStopId && toStopId) {
-      const fromIdx = STATIONS.findIndex((s) => s.id === fromStopId);
-      const toIdx = STATIONS.findIndex((s) => s.id === toStopId);
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const start = Math.min(fromIdx, toIdx);
-        const end = Math.max(fromIdx, toIdx);
-        const segCoords: [number, number][] = STATIONS.slice(start, end + 1).map((s) => [s.lat, s.lng]);
+      const fromStop = STATIONS.find((s) => s.id === fromStopId);
+      const toStop = STATIONS.find((s) => s.id === toStopId);
+      if (fromStop && toStop) {
+        const bothCore = fromStop.order < 8 && toStop.order < 8;
+        const segCoords: [number, number][] = bothCore
+          ? STATIONS.slice(Math.min(fromStop.order, toStop.order), Math.max(fromStop.order, toStop.order) + 1).map((s) => [s.lat, s.lng])
+          : [
+              [fromStop.lat, fromStop.lng],
+              [toStop.lat, toStop.lng],
+            ];
         L.polyline(segCoords, {
           color: '#F28C28',
-          weight: 6,
+          weight: 5,
           opacity: 0.95,
+          dashArray: bothCore ? undefined : '8 6',
         }).addTo(group);
         map.fitBounds(segCoords, { padding: [48, 48], maxZoom: 14 });
       }
@@ -88,13 +93,14 @@ export function RouteMap({
       const isFrom = st.id === fromStopId;
       const isTo = st.id === toStopId;
       const isSelected = st.id === selectedStopId;
+      const isCore = st.order < 8;
 
       const marker = L.circleMarker([st.lat, st.lng], {
-        radius: isFrom || isTo ? 9 : isSelected ? 8 : 6,
-        fillColor: isFrom ? '#12355B' : isTo ? '#F28C28' : '#FFFFFF',
+        radius: isFrom || isTo ? 9 : isSelected ? 8 : isCore ? 5.5 : 4,
+        fillColor: isFrom ? '#12355B' : isTo ? '#F28C28' : isCore ? '#FFFFFF' : '#FDBA74',
         color: isFrom || isTo ? '#FFFFFF' : '#12355B',
-        weight: isFrom || isTo ? 3 : 2.5,
-        fillOpacity: 1,
+        weight: isFrom || isTo ? 3 : isCore ? 2 : 1.5,
+        fillOpacity: isFrom || isTo ? 1 : isCore ? 0.95 : 0.78,
       });
 
       marker.bindTooltip(getStationName(st, lang), {
@@ -171,7 +177,7 @@ export function RouteMap({
           <div className="w-[240px] p-3 bg-white border border-[#12355B] rounded-[6px] shadow-md text-[12px]">
             <p className="font-semibold text-[#12355B]">Use your location?</p>
             <p className="mt-1 text-[#4B5563] leading-snug">
-              NextBus uses your location only in your browser to highlight the closest stop. Nothing is stored.
+              AmdavadGo uses your location only in your browser to highlight the closest stop. Nothing is stored.
             </p>
             <div className="mt-2.5 flex gap-2">
               <button

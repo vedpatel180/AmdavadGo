@@ -75,7 +75,7 @@ export async function testFirestoreConnection(): Promise<{ ok: boolean; error?: 
     if (msg.includes('client is offline') || /unavailable|offline/i.test(msg)) {
       return {
         ok: false,
-        error: `Firestore (${firebaseConfig.projectId}) is unreachable or not created yet. NextBus is using the local sample store.`,
+        error: `Firestore (${firebaseConfig.projectId}) is unreachable or not created yet. AmdavadGo is using the local sample store.`,
       };
     }
     if (/permission|insufficient/i.test(msg)) {

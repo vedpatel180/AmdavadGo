@@ -302,7 +302,7 @@ export function PlanPage({
                 <div className="p-3 rounded-[6px] bg-[#F7F7F2] border border-[#12355B] text-[12px]">
                   <p className="font-semibold text-[#12355B]">Use microphone for voice input?</p>
                   <p className="text-[#4B5563] mt-0.5">
-                    Audio is processed only by your browser to fill the text box. NextBus does not record or store audio.
+                    Audio is processed only by your browser to fill the text box. AmdavadGo does not record or store audio.
                   </p>
                   <div className="mt-2 flex gap-2">
                     <button

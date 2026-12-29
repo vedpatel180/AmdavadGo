@@ -221,7 +221,7 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#D4D8D2] rounded-[8px] p-4">
         <div>
           <h1 className="text-[20px] font-bold text-[#12355B]">{t.adminTitle}</h1>
-          <p className="text-[12px] text-[#4B5563]">Connected to Firebase project: <span className="font-mono font-semibold text-[#12355B]">amdavadgo-6355a</span></p>
+          <p className="text-[12px] text-[#4B5563]">Manage sample timetables and service alerts.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button

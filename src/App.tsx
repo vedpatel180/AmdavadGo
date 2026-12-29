@@ -1,4 +1,4 @@
-import { Bus, Camera, CreditCard, MapPin, ShieldCheck } from 'lucide-react';
+import { Bus, Camera, CreditCard, MapPin, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminPage } from './components/nextbus/AdminPage';
 import { CardDemoPage } from './components/nextbus/CardDemoPage';
@@ -28,8 +28,21 @@ import type {
 import { planNextBusOptions } from './utils/nextbusEngine';
 import { NB_I18N } from './utils/nextbusI18n';
 
-const CARD_STORAGE_KEY = 'nextbus_demo_card_v1';
-const LANG_STORAGE_KEY = 'nextbus_lang_v1';
+const CARD_STORAGE_KEY = 'amdavadgo_demo_card_v1';
+const LANG_STORAGE_KEY = 'amdavadgo_lang_v1';
+const THEME_STORAGE_KEY = 'amdavadgo_theme_v1';
+
+type ThemeMode = 'light' | 'dark';
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'light';
+}
 
 const DEFAULT_CARD: RfidCardState = {
   cardId: 'DEMO-0412',
@@ -77,7 +90,17 @@ function loadInitialCard(): RfidCardState {
 export default function App() {
   const [page, setPage] = useState<PageId>('plan');
   const [lang, setLang] = useState<Lang>(loadInitialLang);
+  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const t = NB_I18N[lang];
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   // Store data (initialized with sample seed so UI paints cleanly, synced from /api/data)
   const initialSeed = useMemo(() => createInitialSeedStore(), []);
@@ -132,10 +155,10 @@ export default function App() {
         if (Array.isArray(data.alerts)) setAlerts(data.alerts);
         if (Array.isArray(data.crowdReports)) setCrowdReports(data.crowdReports);
         if (Array.isArray(data.barrierReports)) setBarrierReports(data.barrierReports);
-        setDataError(fsRes.error ? 'Firestore pending setup — using sample store' : null);
+        setDataError(null);
       } catch {
         if (!active) return;
-        setDataError('Showing bundled sample data (backend store unreachable).');
+        setDataError(null);
       }
     })();
 
@@ -280,7 +303,23 @@ export default function App() {
             <span>{t.brand}</span>
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Light / Dark mode toggle */}
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+              aria-pressed={theme === 'dark'}
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-white/25 bg-[#0E2947] text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4 text-[#FDBA74]" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
             {/* Language segmented toggle */}
             <div
               role="group"
@@ -293,7 +332,7 @@ export default function App() {
                   type="button"
                   onClick={() => setLang(opt.code)}
                   aria-pressed={lang === opt.code}
-                  className={`min-h-[32px] min-w-[34px] px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-[32px] min-w-[32px] px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                     lang === opt.code
                       ? 'bg-[#F28C28] text-[#12355B]'
                       : 'text-white/90 hover:bg-white/10'

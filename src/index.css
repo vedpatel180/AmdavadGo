@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @import "leaflet/dist/leaflet.css";
 
 @theme {
@@ -60,3 +61,264 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Dark Mode: Balanced Black + White + Transit Orange (60-30-10) */
+html.dark,
+html.dark body,
+html.dark #root {
+  background-color: #09090B !important;
+  color: #F4F4F5 !important;
+  color-scheme: dark;
+}
+
+/* 60% Black canvas & neutral graphite surfaces */
+html.dark .bg-\[\#F7F7F2\] {
+  background-color: #09090B !important;
+}
+html.dark .bg-white {
+  background-color: #131316 !important;
+}
+html.dark .bg-\[\#F0F4F8\],
+html.dark .bg-\[\#EFF6FF\],
+html.dark .bg-\[\#E8ECEF\] {
+  background-color: #1A1A1F !important;
+}
+html.dark .bg-\[\#FFF8EB\] {
+  background-color: #171412 !important;
+}
+
+/* Sticky top bar: pure obsidian black with subtle orange accent badges */
+html.dark header,
+html.dark header.bg-\[\#12355B\] {
+  background-color: #0D0D10 !important;
+  border-color: #27272A !important;
+  color: #FAFAFA !important;
+}
+html.dark header .bg-\[\#0E2947\] {
+  background-color: #18181B !important;
+  border-color: #2E2E33 !important;
+}
+html.dark header .bg-\[\#F28C28\],
+html.dark header .bg-\[\#F28C28\] .text-\[\#12355B\] {
+  background-color: #F97316 !important;
+  color: #09090B !important;
+  border-color: #F97316 !important;
+}
+html.dark header .bg-\[\#FFF8EB\] {
+  background-color: #121215 !important;
+  color: #D4D4D8 !important;
+  border-color: #27272A !important;
+}
+html.dark header .text-\[\#6B3A06\] {
+  color: #D4D4D8 !important;
+}
+
+/* 30% Crisp White typography & secondary silver metadata */
+html.dark .text-\[\#12355B\] {
+  color: #FAFAFA !important;
+}
+html.dark .text-\[\#1C1C1C\] {
+  color: #F4F4F5 !important;
+}
+html.dark .text-\[\#4B5563\],
+html.dark .text-\[\#6B7280\],
+html.dark .text-\[\#525866\] {
+  color: #A1A1AA !important;
+}
+html.dark .placeholder\:text-\[\#6B7280\]::placeholder {
+  color: #71717A !important;
+}
+html.dark .hover\:text-\[\#12355B\]:hover {
+  color: #FFFFFF !important;
+}
+
+/* High-contrast white pills/buttons where navy fills lived (route badges, active chips, filters) */
+html.dark .bg-\[\#12355B\]:not(header):not(.nb-demo-card) {
+  background-color: #FAFAFA !important;
+  color: #09090B !important;
+}
+html.dark .bg-\[\#12355B\].text-white:not(header):not(.nb-demo-card) {
+  color: #09090B !important;
+}
+html.dark .hover\:bg-\[\#0D2744\]:hover {
+  background-color: #E4E4E7 !important;
+  color: #09090B !important;
+}
+html.dark .hover\:bg-\[\#12355B\]:hover {
+  background-color: #FAFAFA !important;
+  color: #09090B !important;
+}
+html.dark .hover\:bg-\[\#E8ECEF\]:hover {
+  background-color: #242429 !important;
+}
+html.dark .hover\:bg-\[\#F7F7F2\]:hover,
+html.dark .hover\:bg-\[\#F7F7F2\]\/60:hover {
+  background-color: #1A1A1F !important;
+}
+
+/* Secondary outlined buttons stay neutral white/zinc instead of shouting orange */
+html.dark .border-\[\#12355B\]:not(article) {
+  border-color: #3F3F46 !important;
+}
+html.dark .hover\:border-\[\#12355B\]:hover {
+  border-color: #F97316 !important;
+}
+html.dark article.border-\[\#12355B\] {
+  border-color: #F97316 !important;
+  box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25) !important;
+}
+html.dark .ring-\[\#12355B\]\/15 {
+  --tw-ring-color: rgba(249, 115, 22, 0.2) !important;
+}
+
+/* 10% Signal Transit Orange reserved for primary actions & key highlights */
+html.dark .bg-\[\#F28C28\],
+html.dark button.bg-\[\#F28C28\] {
+  background-color: #F97316 !important;
+  color: #09090B !important;
+  border-color: #F97316 !important;
+}
+html.dark .bg-\[\#F28C28\] .text-\[\#1C1C1C\],
+html.dark .bg-\[\#F28C28\].text-\[\#1C1C1C\],
+html.dark .bg-\[\#F28C28\].text-\[\#12355B\] {
+  color: #09090B !important;
+}
+html.dark .hover\:bg-\[\#DE7B1A\]:hover {
+  background-color: #FB923C !important;
+}
+html.dark .disabled\:bg-\[\#E5E7EB\]:disabled {
+  background-color: #202025 !important;
+  color: #71717A !important;
+  border-color: #2A2A30 !important;
+}
+
+/* Subtle orange accents on borders/icons for warmth and brand cohesion */
+html.dark .border-\[\#F28C28\],
+html.dark .border-\[\#F28C28\]\/60 {
+  border-color: rgba(249, 115, 22, 0.5) !important;
+}
+html.dark .border-\[\#F28C28\]\/40 {
+  border-color: rgba(249, 115, 22, 0.35) !important;
+}
+
+/* Neutral hairline borders */
+html.dark .border-\[\#D4D8D2\],
+html.dark .border-\[\#CBD0C8\],
+html.dark .border-\[\#CBD5E1\],
+html.dark .border-\[\#E5E7E2\],
+html.dark .border-\[\#DCDFD9\],
+html.dark .border-\[\#12355B\]\/15,
+html.dark .border-\[\#93C5FD\] {
+  border-color: #27272A !important;
+}
+html.dark .divide-\[\#E5E7E2\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #27272A !important;
+}
+
+/* Form controls */
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #18181C !important;
+  border-color: #323238 !important;
+  color: #FAFAFA !important;
+}
+
+/* Status pills & alerts tuned for crisp pure-black contrast */
+html.dark .bg-\[\#DCFCE7\] {
+  background-color: #052E16 !important;
+  border-color: #16A34A !important;
+  color: #86EFAC !important;
+}
+html.dark .text-\[\#14532D\],
+html.dark .text-\[\#15803D\] {
+  color: #86EFAC !important;
+}
+html.dark .border-\[\#15803D\] {
+  border-color: #16A34A !important;
+}
+html.dark .bg-\[\#FEF3C7\],
+html.dark .bg-\[\#FEF9C3\] {
+  background-color: #2B1B05 !important;
+  border-color: #D97706 !important;
+  color: #FCD34D !important;
+}
+html.dark .text-\[\#78350F\],
+html.dark .text-\[\#B45309\],
+html.dark .text-\[\#9A3412\] {
+  color: #FB923C !important;
+}
+html.dark .border-\[\#B45309\] {
+  border-color: #D97706 !important;
+}
+html.dark .bg-\[\#FEE2E2\],
+html.dark .bg-\[\#FEF2F2\] {
+  background-color: #2D0A0A !important;
+  border-color: #DC2626 !important;
+  color: #FCA5A5 !important;
+}
+html.dark .text-\[\#7F1D1D\],
+html.dark .text-\[\#B91C1C\] {
+  color: #FCA5A5 !important;
+}
+html.dark .border-\[\#B91C1C\],
+html.dark .border-\[\#FCA5A5\] {
+  border-color: #DC2626 !important;
+}
+
+/* Bottom navigation bar: obsidian black, white inactive, orange active accent */
+html.dark nav {
+  background-color: #0D0D10 !important;
+  border-color: #27272A !important;
+}
+html.dark nav button {
+  color: #A1A1AA !important;
+}
+html.dark nav button svg {
+  color: #A1A1AA !important;
+}
+html.dark nav button.bg-\[\#F7F7F2\] {
+  background-color: #151519 !important;
+  border-top-color: #F97316 !important;
+  color: #FAFAFA !important;
+}
+html.dark nav button.bg-\[\#F7F7F2\] svg {
+  color: #F97316 !important;
+}
+html.dark nav button:hover {
+  background-color: #151519 !important;
+  color: #FAFAFA !important;
+}
+
+/* Neutral dark-grayscale Leaflet map so the orange BRTS route pops cleanly */
+html.dark .leaflet-container {
+  background: #0D0D10 !important;
+}
+html.dark .leaflet-tile-pane {
+  filter: grayscale(0.88) invert(1) brightness(0.82) contrast(1.08);
+}
+html.dark .leaflet-control-attribution {
+  background: rgba(13, 13, 16, 0.9) !important;
+  color: #D4D4D8 !important;
+}
+html.dark .leaflet-control-attribution a {
+  color: #FB923C !important;
+}
+html.dark .leaflet-control-zoom a {
+  background-color: #18181B !important;
+  color: #FAFAFA !important;
+  border-color: #323238 !important;
+}
+
+/* Matte-black metallic RFID demo card with crisp white text & subtle orange rim */
+html.dark .nb-demo-card {
+  background: linear-gradient(135deg, #202026 0%, #0D0D10 100%) !important;
+  color: #FAFAFA !important;
+  border: 1px solid rgba(249, 115, 22, 0.45) !important;
+}
+html.dark .nb-demo-card .text-\[\#F28C28\] {
+  color: #FB923C !important;
+}
+
+
+

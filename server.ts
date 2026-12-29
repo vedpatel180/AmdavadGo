@@ -91,7 +91,7 @@ async function createServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      service: 'NextBus API',
+      service: 'AmdavadGo API',
       route: SAMPLE_ROUTE_NAME,
       databaseMode: 'firebase-client',
       firebaseProjectId: 'amdavadgo-6355a',
@@ -254,7 +254,7 @@ async function createServer() {
       const interaction = await ai.interactions.create({
         model: GEMINI_MODEL,
         input: query,
-        system_instruction: `You are NextBus Deadline Guardian for a single Ahmedabad BRTS Route 1 sample project.
+        system_instruction: `You are AmdavadGo Deadline Guardian for an Ahmedabad BRTS sample project.
 ONLY extract structured intent from the rider's message. NEVER invent bus times, fares, or route numbers.
 If the rider does not state an arrival time OR destination station clearly, set needsClarification=true and ask one short, helpful clarificationQuestion in ${lang}.
 Stations available:
@@ -559,11 +559,11 @@ Return targetTime in 24-hour HH:MM format (e.g. "10:00") or null if unclear.`,
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NextBus server listening on http://localhost:${PORT}`);
+    console.log(`AmdavadGo server listening on http://localhost:${PORT}`);
   });
 }
 
 createServer().catch((err) => {
-  console.error('Failed to start NextBus server:', err);
+  console.error('Failed to start AmdavadGo server:', err);
   process.exit(1);
 });

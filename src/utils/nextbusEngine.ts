@@ -1,4 +1,4 @@
-import { SEGMENT_MINUTES, STATION_MAP, STATIONS } from '../data/nextbusSeed';
+import { CORE_ROUTE_STATION_IDS, SEGMENT_MINUTES, STATION_MAP, STATIONS } from '../data/nextbusSeed';
 import type {
   BusOption,
   ComfortPreferences,
@@ -7,6 +7,25 @@ import type {
   RiskLevel,
   TimetableTrip,
 } from '../types/nextbus';
+
+const CORE_COUNT = 8;
+
+function distanceKm(fromStopId: string, toStopId: string): number {
+  const a = STATION_MAP[fromStopId];
+  const b = STATION_MAP[toStopId];
+  if (!a || !b) return 2;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  // ~1.25x factor converts straight-line km into realistic urban road corridor km
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))) * 1.25;
+}
 
 /** Parse "HH:MM" into minutes since midnight */
 export function parseTimeToMins(hhmm: string): number {
@@ -42,13 +61,18 @@ export function computeRisk(spareMins: number): { risk: RiskLevel; riskLabel: 'S
   return { risk: 'late', riskLabel: 'Likely late' };
 }
 
-/** Deterministic sample BRTS fare (₹5 base up to ₹20) */
+/** Deterministic sample BRTS fare (₹5 base up to ₹25 AC) */
 export function computeFare(fromStopId: string, toStopId: string, isAC: boolean): number {
   const a = STATION_MAP[fromStopId];
   const b = STATION_MAP[toStopId];
   if (!a || !b) return 10;
-  const stops = Math.abs(b.order - a.order);
-  const base = stops <= 1 ? 5 : stops <= 3 ? 10 : stops <= 5 ? 15 : 20;
+  if (CORE_ROUTE_STATION_IDS.has(fromStopId) && CORE_ROUTE_STATION_IDS.has(toStopId)) {
+    const stops = Math.abs(b.order - a.order);
+    const base = stops <= 1 ? 5 : stops <= 3 ? 10 : stops <= 5 ? 15 : 20;
+    return isAC ? Math.min(25, base + 5) : base;
+  }
+  const km = distanceKm(fromStopId, toStopId);
+  const base = km <= 2.5 ? 5 : km <= 6 ? 10 : km <= 11 ? 15 : 20;
   return isAC ? Math.min(25, base + 5) : base;
 }
 
@@ -58,15 +82,22 @@ export function offsetFromDirectionStart(stopId: string, direction: 'south' | 'n
   if (!stop) return 0;
 
   let mins = 0;
-  if (direction === 'south') {
-    for (let i = 0; i < stop.order; i += 1) {
-      mins += SEGMENT_MINUTES[i] ?? 5;
+  if (CORE_ROUTE_STATION_IDS.has(stopId)) {
+    if (direction === 'south') {
+      for (let i = 0; i < stop.order; i += 1) {
+        mins += SEGMENT_MINUTES[i] ?? 5;
+      }
+    } else {
+      const lastIdx = CORE_COUNT - 1;
+      for (let i = lastIdx; i > stop.order; i -= 1) {
+        mins += SEGMENT_MINUTES[i - 1] ?? 5;
+      }
     }
   } else {
-    const lastIdx = STATIONS.length - 1;
-    for (let i = lastIdx; i > stop.order; i -= 1) {
-      mins += SEGMENT_MINUTES[i - 1] ?? 5;
-    }
+    // Estimate realistic corridor offset using city distance from nearest terminal (~22 km/h BRTS speed)
+    const terminalId = direction === 'south' ? 'rto' : 'maninagar';
+    const km = distanceKm(terminalId, stopId);
+    mins = Math.max(4, Math.min(48, Math.round((km / 22) * 60)));
   }
 
   // Express buses shave ~20% time via fewer intermediate stops
@@ -124,9 +155,15 @@ export function planNextBusOptions(params: {
   const to = STATION_MAP[toStopId];
   if (!from || !to || from.id === to.id) return [];
 
-  const direction: 'south' | 'north' = to.order > from.order ? 'south' : 'north';
+  const bothCore = CORE_ROUTE_STATION_IDS.has(fromStopId) && CORE_ROUTE_STATION_IDS.has(toStopId);
+  const direction: 'south' | 'north' = bothCore
+    ? to.order > from.order ? 'south' : 'north'
+    : to.lat <= from.lat ? 'south' : 'north';
   const arriveByMins = parseTimeToMins(arriveByTime);
-  const stopsCount = Math.abs(to.order - from.order);
+  const approxKm = distanceKm(fromStopId, toStopId);
+  const stopsCount = bothCore
+    ? Math.abs(to.order - from.order)
+    : Math.max(1, Math.round(approxKm / 1.1));
   const walkToStationMins = from.walkFromEntranceMins;
 
   const options: BusOption[] = [];
@@ -136,10 +173,12 @@ export function planNextBusOptions(params: {
 
     const startMins = parseTimeToMins(trip.startTime);
     const boardOffset = offsetFromDirectionStart(fromStopId, direction, trip.isExpress);
-    const alightOffset = offsetFromDirectionStart(toStopId, direction, trip.isExpress);
     const boardMins = startMins + boardOffset + trip.delayMins;
-    const arriveMins = startMins + alightOffset + trip.delayMins;
-    const travelMins = Math.max(2, arriveMins - boardMins);
+    const rawTravel = bothCore
+      ? Math.max(2, offsetFromDirectionStart(toStopId, direction, trip.isExpress) - boardOffset)
+      : Math.max(4, Math.round((approxKm / (trip.isExpress ? 26 : 21)) * 60));
+    const arriveMins = boardMins + rawTravel;
+    const travelMins = rawTravel;
 
     // Show candidate buses arriving within [arriveBy - 50 min, arriveBy + 20 min]
     const spareMins = arriveByMins - arriveMins;
@@ -277,9 +316,11 @@ export function getNextStationDepartures(
     if (!trip.active) continue;
     const stop = STATION_MAP[stationId];
     if (!stop) continue;
-    // Skip departures originating past terminal in that direction
-    if (trip.direction === 'south' && stop.order === STATIONS.length - 1) continue;
-    if (trip.direction === 'north' && stop.order === 0) continue;
+    // Skip departures originating past core Route 1 terminals only for core stations
+    if (CORE_ROUTE_STATION_IDS.has(stationId)) {
+      if (trip.direction === 'south' && stop.order === CORE_COUNT - 1) continue;
+      if (trip.direction === 'north' && stop.order === 0) continue;
+    }
 
     const depMins = parseTimeToMins(trip.startTime) + offsetFromDirectionStart(stationId, trip.direction, trip.isExpress) + trip.delayMins;
     const diff = depMins - refMins;

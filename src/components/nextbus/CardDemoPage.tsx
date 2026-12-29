@@ -120,11 +120,11 @@ export function CardDemoPage({ lang, t, card, onUpdateCard }: CardDemoPageProps)
         </div>
 
         {/* Simulated RFID Card */}
-        <div className="rounded-[10px] bg-[#12355B] text-white p-5 space-y-4">
+        <div className="nb-demo-card rounded-[10px] bg-[#12355B] text-white p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="inline-flex items-center gap-2">
               <CreditCard className="h-5 w-5 text-[#F28C28]" aria-hidden="true" />
-              <span className="font-bold tracking-tight">NextBus Demo Card</span>
+              <span className="font-bold tracking-tight">AmdavadGo Demo Card</span>
             </div>
             <span className="font-mono text-[12px] opacity-85">SIMULATED</span>
           </div>

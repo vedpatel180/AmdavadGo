@@ -60,7 +60,7 @@ export interface NextBusStrings {
 
 export const NB_I18N: Record<Lang, NextBusStrings> = {
   en: {
-    brand: 'NextBus',
+    brand: 'AmdavadGo',
     unofficialBanner: 'Sample data · Simulated & predicted values · Not an official BRTS website',
     navPlan: 'Plan',
     navStations: 'Stations',
@@ -68,7 +68,7 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     navReport: 'Report',
     navAdmin: 'Admin',
     homeTitle: 'Which bus do I take?',
-    homeSub: 'Sample BRTS Route 1 · RTO Circle ↔ Maninagar',
+    homeSub: 'All Ahmedabad BRTS stations · Sample timetable',
     from: 'From station',
     to: 'To station',
     arriveBy: 'Arrive by',
@@ -117,7 +117,7 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     adminTitle: 'Admin · Timetables & Alerts',
   },
   hi: {
-    brand: 'NextBus',
+    brand: 'AmdavadGo',
     unofficialBanner: 'सैंपल डेटा · अनुमानित मान · यह आधिकारिक BRTS वेबसाइट नहीं है',
     navPlan: 'प्लान',
     navStations: 'स्टेशन',
@@ -125,7 +125,7 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     navReport: 'रिपोर्ट',
     navAdmin: 'एडमिन',
     homeTitle: 'कौन सी बस पकड़ूं?',
-    homeSub: 'सैंपल BRTS रूट 1 · आर.टी.ओ. सर्कल ↔ मणिनगर',
+    homeSub: 'अहमदाबाद के सभी BRTS स्टेशन · सैंपल समय-सारणी',
     from: 'कहाँ से',
     to: 'कहाँ तक',
     arriveBy: 'पहुंचने का समय',
@@ -174,7 +174,7 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     adminTitle: 'एडमिन · समय-सारणी और अलर्ट',
   },
   gu: {
-    brand: 'NextBus',
+    brand: 'AmdavadGo',
     unofficialBanner: 'સેમ્પલ ડેટા · અનુમાનિત માહિતી · આ અધિકૃત BRTS વેબસાઇટ નથી',
     navPlan: 'પ્લાન',
     navStations: 'સ્ટેશન',
@@ -182,7 +182,7 @@ export const NB_I18N: Record<Lang, NextBusStrings> = {
     navReport: 'રિપોર્ટ',
     navAdmin: 'એડમિન',
     homeTitle: 'કઈ બસ પકડવી?',
-    homeSub: 'સેમ્પલ BRTS રૂટ 1 · આર.ટી.ઓ. સર્કલ ↔ મણિનગર',
+    homeSub: 'અમદાવાદના તમામ BRTS સ્ટેશન · સેમ્પલ ટાઈમટેબલ',
     from: 'ક્યાંથી',
     to: 'ક્યાં સુધી',
     arriveBy: 'પહોંચવાનો સમય',

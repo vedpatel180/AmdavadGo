@@ -1,8 +1,8 @@
-# NextBus — Sample BRTS Commute Planner
+# AmdavadGo — Ahmedabad BRTS Commute Planner
 
 A mobile-first college project website answering: **“Which bus do I take, when should I leave, and will I make it?”**
 
-> **Important disclaimer:** NextBus uses **sample, simulated, and predicted data** for a single route (**BRTS Route 1 Sample: RTO Circle ↔ Maninagar**, 8 stations). It is **not** an official Ahmedabad BRTS / Janmarg website.
+> **Important disclaimer:** AmdavadGo includes **Ahmedabad BRTS (Janmarg) stations across the city** with **sample, simulated, and predicted timetable/crowd values**. It is **not** an official Ahmedabad BRTS / Janmarg website.
 
 ---
 
