@@ -791,7 +791,7 @@ export function PlanPage({
             }}
           />
           <p className="mt-2 text-[11px] text-[#4B5563]">
-            Powered by Google Maps. Markers &amp; transfer hubs reflect sample BRTS, AMTS &amp; Metro data.
+            Interactive street map · Markers &amp; transfer hubs reflect sample BRTS, AMTS &amp; Metro data.
           </p>
         </aside>
       </div>

@@ -1,3 +1,4 @@
+import L from 'leaflet';
 import {
   APIProvider,
   AdvancedMarker,
@@ -8,7 +9,9 @@ import {
 } from '@vis.gl/react-google-maps';
 import { Bus, LocateFixed, Navigation, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { STATIONS, getStationName } from '../../data/nextbusSeed';
+import { METRO_ROUTES, METRO_STOP_META } from '../../data/metroData';
+import { STATION_MAP, STATIONS, getStationName } from '../../data/nextbusSeed';
+import { ROUTES as TRANSIT_ROUTES, STOP_MAP as TRANSIT_STOP_MAP } from '../../data/transitData';
 import { useLiveBuses } from '../../hooks/useLiveBuses';
 import type { BusOption, Lang, TimetableTrip } from '../../types/nextbus';
 import type { LiveBusTelemetry } from '../../utils/busGps';
@@ -27,8 +30,103 @@ interface RouteMapProps {
   onSelectStop?: (stopId: string) => void;
 }
 
-/** Crisp coordinate-projected Ahmedabad BRTS map rendered only if Google Maps fails on a published domain. */
-function FallbackCorridorMap({
+function resolveCoord(stopId?: string | null, fallbackName?: string): { id: string; name: string; lat: number; lng: number } | null {
+  if (stopId) {
+    const s = STATION_MAP[stopId];
+    if (s) return { id: s.id, name: s.name, lat: s.lat, lng: s.lng };
+    const m = METRO_STOP_META[stopId];
+    if (m) return { id: m.id, name: m.name, lat: m.lat, lng: m.lng };
+    const t = TRANSIT_STOP_MAP[stopId];
+    if (t) return { id: t.id, name: t.name, lat: t.lat, lng: t.lng };
+  }
+  if (fallbackName) {
+    const key = fallbackName.toLowerCase().trim();
+    const byStation = STATIONS.find((s) => s.name.toLowerCase() === key);
+    if (byStation) return { id: byStation.id, name: byStation.name, lat: byStation.lat, lng: byStation.lng };
+    const byMetro = Object.values(METRO_STOP_META).find((m) => m.name.toLowerCase() === key);
+    if (byMetro) return byMetro;
+  }
+  return null;
+}
+
+function getLegWaypoints(
+  fromStopId: string | undefined,
+  toStopId: string | undefined,
+  routeCode: string,
+  network: string,
+): Array<[number, number]> {
+  if (!fromStopId || !toStopId) return [];
+  if (network !== 'WALK') {
+    const pool = [...METRO_ROUTES, ...TRANSIT_ROUTES];
+    const cleanCode = routeCode.replace(/^(BRTS|AMTS|Metro)\s+/i, '').trim().toLowerCase();
+    const routeMatch = pool.find((r) => r.code.toLowerCase() === cleanCode);
+    if (routeMatch) {
+      const idxA = routeMatch.stops.findIndex((s) => s.stopId === fromStopId);
+      const idxB = routeMatch.stops.findIndex((s) => s.stopId === toStopId);
+      if (idxA !== -1 && idxB !== -1 && idxA !== idxB) {
+        const step = idxA <= idxB ? 1 : -1;
+        const pts: Array<[number, number]> = [];
+        for (let i = idxA; step > 0 ? i <= idxB : i >= idxB; i += step) {
+          const c = resolveCoord(routeMatch.stops[i].stopId);
+          if (c) pts.push([c.lat, c.lng]);
+        }
+        if (pts.length >= 2) return pts;
+      }
+    }
+  }
+  const a = resolveCoord(fromStopId);
+  const b = resolveCoord(toStopId);
+  if (a && b) return [[a.lat, a.lng], [b.lat, b.lng]];
+  return [];
+}
+
+function buildBusMarkerIcon(bus: LiveBusTelemetry, isSelected: boolean, isDark: boolean): L.DivIcon {
+  const pillBg = bus.isExpress ? (isDark ? '#F97316' : '#F28C28') : isDark ? '#FAFAFA' : '#12355B';
+  const pillText = bus.isExpress ? (isDark ? '#09090B' : '#12355B') : isDark ? '#09090B' : '#FFFFFF';
+  const borderColor = isSelected ? '#15803D' : isDark ? '#09090B' : '#FFFFFF';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', `BRTS ${bus.routeCode} live bus ${bus.directionLabel}`);
+  btn.style.cssText = [
+    `background:${pillBg}`,
+    `color:${pillText}`,
+    `border:${isSelected ? 2.5 : 2}px solid ${borderColor}`,
+    isSelected
+      ? 'box-shadow:0 0 0 4px rgba(21,128,61,0.35),0 2px 6px rgba(0,0,0,0.45)'
+      : 'box-shadow:0 2px 6px rgba(0,0,0,0.4)',
+    'border-radius:9999px',
+    'padding:2px 7px',
+    'font-size:10px',
+    'font-weight:800',
+    'font-family:"JetBrains Mono",monospace',
+    'line-height:1.2',
+    'white-space:nowrap',
+    'display:inline-flex',
+    'align-items:center',
+    'gap:3px',
+    'cursor:pointer',
+    'transform:translate(-50%,-50%)',
+  ].join(';');
+
+  const arrow = document.createElement('span');
+  arrow.textContent = '▲';
+  arrow.style.cssText = `font-size:8px;display:inline-block;transform:rotate(${Math.round(bus.headingDeg)}deg);`;
+  const code = document.createElement('span');
+  code.textContent = bus.routeCode;
+  btn.appendChild(arrow);
+  btn.appendChild(code);
+
+  return L.divIcon({
+    html: btn,
+    className: 'amdavadgo-live-bus-icon',
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
+
+/** Interactive OpenStreetMap/Leaflet street map used when Google Maps key is unavailable or restricted. */
+function LeafletCorridorMap({
   lang,
   fromStopId,
   toStopId,
@@ -38,6 +136,7 @@ function FallbackCorridorMap({
   buses,
   showLiveBuses,
   selectedBusId,
+  userPos,
   onSelectStop,
   onSelectBus,
 }: {
@@ -50,216 +149,255 @@ function FallbackCorridorMap({
   buses: LiveBusTelemetry[];
   showLiveBuses: boolean;
   selectedBusId: string | null;
+  userPos: { lat: number; lng: number } | null;
   onSelectStop?: (stopId: string) => void;
   onSelectBus: (busId: string) => void;
 }) {
-  const { project } = useMemo(() => {
-    const lats = STATIONS.map((s) => s.lat);
-    const lngs = STATIONS.map((s) => s.lng);
-    const minLat = Math.min(...lats) - 0.012;
-    const maxLat = Math.max(...lats) + 0.012;
-    const minLng = Math.min(...lngs) - 0.015;
-    const maxLng = Math.max(...lngs) + 0.015;
-    const w = 800;
-    const h = 520;
-    return {
-      project: (lat: number, lng: number) => ({
-        x: ((lng - minLng) / Math.max(0.001, maxLng - minLng)) * w,
-        y: h - ((lat - minLat) / Math.max(0.001, maxLat - minLat)) * h,
-      }),
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
+  const busLayerRef = useRef<L.LayerGroup | null>(null);
+  const userLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastFitKeyRef = useRef<string>('');
+
+  // Initialize Leaflet map once
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || mapRef.current) return;
+
+    const map = L.map(el, {
+      center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng],
+      zoom: 12,
+      zoomControl: false,
+    });
+    L.control.zoom({ position: 'bottomleft' }).addTo(map);
+
+    const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    });
+    let fallbackAdded = false;
+    osmTiles.on('tileerror', () => {
+      if (fallbackAdded) return;
+      fallbackAdded = true;
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        maxZoom: 19,
+      }).addTo(map);
+    });
+    osmTiles.addTo(map);
+
+    routeLayerRef.current = L.layerGroup().addTo(map);
+    busLayerRef.current = L.layerGroup().addTo(map);
+    userLayerRef.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      map.remove();
+      mapRef.current = null;
+      routeLayerRef.current = null;
+      busLayerRef.current = null;
+      userLayerRef.current = null;
+      lastFitKeyRef.current = '';
     };
   }, []);
 
-  const corePath = STATIONS.slice(0, 8)
-    .map((s) => {
-      const p = project(s.lat, s.lng);
-      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-    })
-    .join(' ');
+  // Draw corridor, multi-modal legs, transfer hubs, and station markers
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = routeLayerRef.current;
+    if (!map || !layer) return;
 
-  const fromStop = fromStopId ? STATIONS.find((s) => s.id === fromStopId) : undefined;
-  const toStop = toStopId ? STATIONS.find((s) => s.id === toStopId) : undefined;
-  const transferStops = useMemo(() => {
-    if (!activeOption?.transferPoints?.length) return [];
-    const ids = new Set<string>();
-    const list: typeof STATIONS = [];
-    for (const tp of activeOption.transferPoints) {
-      const match = STATIONS.find((s) => s.id === tp.stopId || s.name.toLowerCase().includes(tp.stopName.toLowerCase().split(' ')[0]));
-      if (match && !ids.has(match.id)) {
-        ids.add(match.id);
-        list.push(match);
+    layer.clearLayers();
+
+    // Base BRTS Route 1 corridor
+    const coreLatLngs = STATIONS.slice(0, 8).map((s) => [s.lat, s.lng] as [number, number]);
+    L.polyline(coreLatLngs, {
+      color: isDark ? '#71717A' : '#12355B',
+      opacity: 0.42,
+      weight: 3.5,
+    }).addTo(layer);
+
+    const boundsPts: Array<[number, number]> = [];
+    const fromStop = fromStopId ? resolveCoord(fromStopId) : null;
+    const toStop = toStopId ? resolveCoord(toStopId) : null;
+
+    // Active route polylines (multi-modal leg colors or direct corridor)
+    if (activeOption?.legs?.length) {
+      for (const leg of activeOption.legs) {
+        const pts = getLegWaypoints(leg.fromStopId, leg.toStopId, leg.routeCode, leg.network);
+        if (pts.length >= 2) {
+          pts.forEach((p) => boundsPts.push(p));
+          const color =
+            leg.network === 'METRO'
+              ? '#0F766E'
+              : leg.network === 'AMTS'
+                ? '#D97706'
+                : leg.network === 'WALK'
+                  ? isDark
+                    ? '#CBD5E1'
+                    : '#475569'
+                  : isDark
+                    ? '#F97316'
+                    : '#F28C28';
+          L.polyline(pts, {
+            color,
+            weight: leg.network === 'WALK' ? 3.5 : 5.5,
+            opacity: leg.network === 'WALK' ? 0.85 : 0.95,
+            dashArray: leg.network === 'WALK' ? '6 6' : undefined,
+          }).addTo(layer);
+        }
+      }
+    } else if (fromStop && toStop) {
+      const fMeta = STATION_MAP[fromStop.id];
+      const tMeta = STATION_MAP[toStop.id];
+      const segLatLngs =
+        fMeta && tMeta && fMeta.order < 8 && tMeta.order < 8
+          ? STATIONS.slice(Math.min(fMeta.order, tMeta.order), Math.max(fMeta.order, tMeta.order) + 1).map(
+              (s) => [s.lat, s.lng] as [number, number],
+            )
+          : ([
+              [fromStop.lat, fromStop.lng],
+              [toStop.lat, toStop.lng],
+            ] as Array<[number, number]>);
+      segLatLngs.forEach((p) => boundsPts.push(p));
+      L.polyline(segLatLngs, {
+        color: isDark ? '#F97316' : '#F28C28',
+        weight: 5.5,
+        opacity: 0.95,
+      }).addTo(layer);
+    }
+
+    // Resolve transfer points accurately by stopId first
+    const transferMap = new Map<string, { name: string; lat: number; lng: number; instruction: string }>();
+    if (activeOption?.transferPoints?.length) {
+      for (const tp of activeOption.transferPoints) {
+        const c = resolveCoord(tp.stopId, tp.stopName);
+        if (c && !transferMap.has(c.id)) {
+          transferMap.set(c.id, { name: c.name, lat: c.lat, lng: c.lng, instruction: tp.instruction });
+        }
       }
     }
-    return list;
-  }, [activeOption]);
 
-  const segPoints =
-    fromStop && toStop
-      ? (transferStops.length > 0
-          ? [fromStop, ...transferStops, toStop]
-          : fromStop.order < 8 && toStop.order < 8
-            ? STATIONS.slice(
-                Math.min(fromStop.order, toStop.order),
-                Math.max(fromStop.order, toStop.order) + 1,
-              )
-            : [fromStop, toStop]
-        )
-          .map((s) => {
-            const p = project(s.lat, s.lng);
-            return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-          })
-          .join(' ')
-      : '';
+    // Station markers
+    const renderedIds = new Set<string>();
+    for (const st of STATIONS) {
+      renderedIds.add(st.id);
+      const isFrom = st.id === fromStopId;
+      const isTo = st.id === toStopId;
+      const transferHit = transferMap.get(st.id);
+      const isSelected = st.id === selectedStopId;
+      const isCore = st.order < 8;
 
-  return (
-    <svg
-      viewBox="0 0 800 520"
-      preserveAspectRatio="xMidYMid meet"
-      role="img"
-      aria-label="Ahmedabad BRTS route map with live bus GPS markers"
-      className="w-full h-full"
-      style={{ backgroundColor: isDark ? '#0D0D10' : '#E8ECEF' }}
-    >
-      <defs>
-        <pattern id="brtsFallbackGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-          <path
-            d="M 40 0 L 0 0 0 40"
-            fill="none"
-            stroke={isDark ? '#1A1A1F' : '#DCE2E7'}
-            strokeWidth="1"
-          />
-        </pattern>
-      </defs>
-      <rect width="800" height="520" fill="url(#brtsFallbackGrid)" />
-
-      {/* Core BRTS Route 1 corridor */}
-      <polyline
-        points={corePath}
-        fill="none"
-        stroke={isDark ? '#71717A' : '#12355B'}
-        strokeOpacity={0.55}
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-
-      {/* Active selected trip segment */}
-      {segPoints && (
-        <polyline
-          points={segPoints}
-          fill="none"
-          stroke={isDark ? '#F97316' : '#F28C28'}
-          strokeWidth="5.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-
-      {/* Station dots */}
-      {STATIONS.map((st) => {
-        const p = project(st.lat, st.lng);
-        const isFrom = st.id === fromStopId;
-        const isTo = st.id === toStopId;
-        const isTransfer = transferStops.some((t) => t.id === st.id);
-        const isSelected = st.id === selectedStopId;
-        const isCore = st.order < 8;
-        const r = isFrom || isTo ? 7.5 : isTransfer ? 7 : isSelected ? 6.5 : isCore ? 4.5 : 3;
-        return (
-          <g key={st.id} onClick={() => onSelectStop?.(st.id)} className="cursor-pointer">
-            <title>{isTransfer ? `Transfer Hub: ${getStationName(st, lang)}` : getStationName(st, lang)}</title>
-            <circle
-              cx={p.x}
-              cy={p.y}
-              r={r}
-              fill={
-                isFrom
-                  ? isDark
-                    ? '#FAFAFA'
-                    : '#12355B'
-                  : isTo
-                    ? isDark
-                      ? '#F97316'
-                      : '#F28C28'
-                    : isTransfer
-                      ? '#0F766E'
-                      : isCore
-                        ? '#FFFFFF'
-                        : '#FDBA74'
-              }
-              stroke={isFrom || isTo || isTransfer ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B'}
-              strokeWidth={isFrom || isTo || isTransfer ? 2.5 : 1.5}
-            />
-            {(isFrom || isTo || isTransfer) && (
-              <text
-                x={p.x + 10}
-                y={p.y + 4}
-                fontSize="11"
-                fontWeight="700"
-                fill={isTransfer ? '#0F766E' : isDark ? '#FAFAFA' : '#12355B'}
-                paintOrder="stroke"
-                stroke={isDark ? '#0D0D10' : '#E8ECEF'}
-                strokeWidth="3"
-              >
-                {isTransfer ? `⇄ ${getStationName(st, lang)}` : getStationName(st, lang)}
-              </text>
-            )}
-          </g>
-        );
-      })}
-
-      {/* Live GPS bus markers */}
-      {showLiveBuses &&
-        buses.map((bus) => {
-          const p = project(bus.lat, bus.lng);
-          const isSelected = bus.id === selectedBusId;
-          const fill = bus.isExpress
+      const marker = L.circleMarker([st.lat, st.lng], {
+        radius: isFrom || isTo ? 8 : transferHit ? 7.5 : isSelected ? 7 : isCore ? 4.5 : 3.2,
+        fillColor: isFrom
+          ? isDark
+            ? '#FAFAFA'
+            : '#12355B'
+          : isTo
             ? isDark
               ? '#F97316'
               : '#F28C28'
-            : isDark
-              ? '#FAFAFA'
-              : '#12355B';
-          const textFill = bus.isExpress
-            ? isDark
-              ? '#09090B'
-              : '#12355B'
-            : isDark
-              ? '#09090B'
-              : '#FFFFFF';
-          return (
-            <g
-              key={bus.id}
-              transform={`translate(${p.x}, ${p.y})`}
-              onClick={() => onSelectBus(bus.id)}
-              className="cursor-pointer"
-            >
-              <title>{`BRTS ${bus.routeCode} · ${bus.directionLabel} · Next: ${bus.nextStopName}`}</title>
-              <rect
-                x="-16"
-                y="-10"
-                width="32"
-                height="20"
-                rx="10"
-                fill={fill}
-                stroke={isSelected ? '#15803D' : isDark ? '#09090B' : '#FFFFFF'}
-                strokeWidth={isSelected ? 3 : 2}
-              />
-              <text
-                x="0"
-                y="3.5"
-                textAnchor="middle"
-                fontSize="10"
-                fontWeight="800"
-                fontFamily="JetBrains Mono, monospace"
-                fill={textFill}
-              >
-                {bus.routeCode}
-              </text>
-            </g>
-          );
-        })}
-    </svg>
-  );
+            : transferHit
+              ? '#0F766E'
+              : isCore
+                ? '#FFFFFF'
+                : '#FDBA74',
+        color: isFrom || isTo || transferHit ? (isDark ? '#09090B' : '#FFFFFF') : '#12355B',
+        weight: isFrom || isTo || transferHit ? 2.5 : 1.5,
+        fillOpacity: 1,
+      });
+
+      const label = getStationName(st, lang);
+      if (isFrom || isTo || transferHit) {
+        marker.bindTooltip(transferHit ? `⇄ ${label}` : label, {
+          permanent: true,
+          direction: 'top',
+          offset: [0, -8],
+          opacity: 0.96,
+        });
+      } else {
+        marker.bindTooltip(label, { direction: 'top', offset: [0, -6] });
+      }
+      marker.on('click', () => onSelectStop?.(st.id));
+      marker.addTo(layer);
+    }
+
+    // Any Metro-only transfer hubs not in STATIONS
+    for (const [id, tp] of transferMap.entries()) {
+      if (renderedIds.has(id)) continue;
+      const marker = L.circleMarker([tp.lat, tp.lng], {
+        radius: 7.5,
+        fillColor: '#0F766E',
+        color: '#FFFFFF',
+        weight: 2.5,
+        fillOpacity: 1,
+      });
+      marker.bindTooltip(`⇄ ${tp.name}`, {
+        permanent: true,
+        direction: 'top',
+        offset: [0, -8],
+        opacity: 0.96,
+      });
+      marker.addTo(layer);
+    }
+
+    const fitKey = `${fromStopId || ''}|${toStopId || ''}|${activeOption?.tripId || ''}`;
+    if (boundsPts.length >= 2 && lastFitKeyRef.current !== fitKey) {
+      lastFitKeyRef.current = fitKey;
+      map.fitBounds(boundsPts, { padding: [44, 44], maxZoom: 14 });
+    }
+  }, [lang, fromStopId, toStopId, selectedStopId, activeOption, isDark, onSelectStop]);
+
+  // Update live moving GPS bus pills independently so viewport is never reset on 2s ticks
+  useEffect(() => {
+    const layer = busLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!showLiveBuses) return;
+
+    for (const bus of buses) {
+      const marker = L.marker([bus.lat, bus.lng], {
+        icon: buildBusMarkerIcon(bus, bus.id === selectedBusId, isDark),
+        zIndexOffset: bus.id === selectedBusId ? 500 : 200,
+      });
+      marker.bindTooltip(`BRTS ${bus.routeCode} · ${bus.directionLabel} · Next: ${bus.nextStopName}`, {
+        direction: 'top',
+        offset: [0, -10],
+      });
+      marker.on('click', () => onSelectBus(bus.id));
+      marker.addTo(layer);
+    }
+  }, [buses, showLiveBuses, selectedBusId, isDark, onSelectBus]);
+
+  // Update user location dot
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = userLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    if (!userPos) return;
+
+    L.circleMarker([userPos.lat, userPos.lng], {
+      radius: 7,
+      fillColor: '#15803D',
+      color: '#FFFFFF',
+      weight: 2.5,
+      fillOpacity: 1,
+    })
+      .bindTooltip('Your location (not stored)', { direction: 'top', offset: [0, -8] })
+      .addTo(layer);
+    map.setView([userPos.lat, userPos.lng], 13);
+  }, [userPos?.lat, userPos?.lng]);
+
+  return <div ref={containerRef} className="relative w-full h-full min-h-[280px] z-0" aria-label="Ahmedabad interactive street route map with live bus GPS markers" />;
 }
 
 interface RouteOverlaysProps {
@@ -437,9 +575,7 @@ export function RouteMap({
     const seen = new Set<string>();
     const list: Array<{ id: string; name: string; lat: number; lng: number; instruction: string }> = [];
     for (const tp of activeOption.transferPoints) {
-      const match = STATIONS.find(
-        (s) => s.id === tp.stopId || s.name.toLowerCase().includes(tp.stopName.toLowerCase().split(' ')[0]),
-      );
+      const match = resolveCoord(tp.stopId, tp.stopName);
       if (match && !seen.has(match.id)) {
         seen.add(match.id);
         list.push({ id: match.id, name: match.name, lat: match.lat, lng: match.lng, instruction: tp.instruction });
@@ -453,7 +589,7 @@ export function RouteMap({
   return (
     <div className="relative w-full h-full min-h-[280px] rounded-[8px] overflow-hidden border border-[#D4D8D2] bg-[#E8ECEF]">
       {useFallbackMap ? (
-        <FallbackCorridorMap
+        <LeafletCorridorMap
           lang={lang}
           fromStopId={fromStopId}
           toStopId={toStopId}
@@ -463,6 +599,7 @@ export function RouteMap({
           buses={buses}
           showLiveBuses={showLiveBuses}
           selectedBusId={selectedBusId}
+          userPos={userPos}
           onSelectStop={onSelectStop}
           onSelectBus={(id) => setSelectedBusId((prev) => (prev === id ? null : id))}
         />
@@ -617,7 +754,7 @@ export function RouteMap({
       )}
 
       {/* Top-left Live GPS toggle */}
-      <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-2">
+      <div className="absolute top-2.5 left-2.5 z-[1100] flex items-center gap-2">
         <button
           type="button"
           aria-pressed={showLiveBuses}
@@ -649,7 +786,7 @@ export function RouteMap({
       </div>
 
       {/* Privacy-gated location button */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-2">
+      <div className="absolute top-2.5 right-2.5 z-[1100] flex flex-col items-end gap-2">
         <button
           type="button"
           onClick={() => setAskLocation(true)}
@@ -690,7 +827,7 @@ export function RouteMap({
         <div
           role="dialog"
           aria-label={`BRTS ${selectedBus.routeCode} live tracking details`}
-          className="absolute bottom-8 right-2.5 left-2.5 sm:left-auto sm:w-[272px] z-20 p-3 bg-white border border-[#D4D8D2] rounded-[8px] shadow-md text-[12px] space-y-2"
+          className="absolute bottom-8 right-2.5 left-2.5 sm:left-auto sm:w-[272px] z-[1200] p-3 bg-white border border-[#D4D8D2] rounded-[8px] shadow-md text-[12px] space-y-2"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -750,7 +887,7 @@ export function RouteMap({
       )}
 
       {locMsg && !selectedBus && (
-        <div className="absolute bottom-7 left-2.5 z-10 px-2.5 py-1.5 bg-white/95 border border-[#CBD0C8] rounded-[4px] text-[11px] font-medium text-[#1C1C1C]">
+        <div className="absolute bottom-8 right-2.5 z-[1100] px-2.5 py-1.5 bg-white/95 border border-[#CBD0C8] rounded-[4px] text-[11px] font-medium text-[#1C1C1C] shadow-sm">
           {locMsg}
         </div>
       )}
