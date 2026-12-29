@@ -11,7 +11,9 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
+import { getDatabase, type Database } from 'firebase/database';
 import { initializeFirestore } from 'firebase/firestore';
+import type { FirebaseStorage } from 'firebase/storage';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDfQ8p1geZJZzYPxWwumc8oeGVMLQTmZoA',
@@ -30,6 +32,27 @@ export const db = initializeFirestore(firebaseApp, {
 });
 
 export const auth = getAuth(firebaseApp);
+
+// Lazy guarded Storage loader (never crashes startup if Storage isn't provisioned yet)
+export async function getSafeStorage(): Promise<FirebaseStorage | null> {
+  try {
+    const mod = await import('firebase/storage');
+    return mod.getStorage(firebaseApp);
+  } catch {
+    return null;
+  }
+}
+
+// Optional Realtime Database handle (guarded so missing databaseURL never crashes startup)
+export const rtdb: Database | null = (() => {
+  try {
+    const dbUrl = (import.meta.env.VITE_FIREBASE_DATABASE_URL as string | undefined)?.trim();
+    return dbUrl ? getDatabase(firebaseApp, dbUrl) : null;
+  } catch {
+    return null;
+  }
+})();
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

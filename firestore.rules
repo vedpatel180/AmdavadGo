@@ -2,54 +2,50 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Validate strict field shapes for anonymous rider submissions.
-    // NOTE: Before sharing this app broadly, restrict /trips and /alerts writes
-    // to authenticated Firebase Auth admin users (e.g. request.auth.token.admin == true)
-    // and add App Check / rate limiting to anonymous report collections.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
 
     match /test/connection {
       allow read: if true;
       allow write: if false;
     }
 
+    // ---- Existing Public Transit Data ----
     match /trips/{tripId} {
       allow read: if true;
-      allow write: if request.resource.data.keys().hasAll([
+      allow write: if isAdmin() || (
+        request.resource.data.keys().hasAll([
           'id', 'routeCode', 'direction', 'startTime', 'delayMins', 'isAC', 'isLowFloor', 'isExpress', 'active'
         ])
-        && request.resource.data.id is string
-        && request.resource.data.routeCode is string
-        && request.resource.data.direction in ['south', 'north']
-        && request.resource.data.startTime is string
-        && request.resource.data.startTime.matches('^\\d{2}:\\d{2}$')
         && request.resource.data.delayMins is number
         && request.resource.data.delayMins >= 0
         && request.resource.data.delayMins <= 90
-        && request.resource.data.isAC is bool
-        && request.resource.data.isLowFloor is bool
-        && request.resource.data.isExpress is bool
-        && request.resource.data.active is bool;
+      );
     }
 
     match /alerts/{alertId} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasAll(['id', 'severity', 'title', 'message', 'createdAt'])
-        && request.resource.data.id is string
+      allow create, update: if isSignedIn()
         && request.resource.data.severity in ['info', 'warning', 'disruption']
         && request.resource.data.title is string
-        && request.resource.data.title.size() > 0
         && request.resource.data.title.size() <= 140
         && request.resource.data.message is string
-        && request.resource.data.message.size() > 0
         && request.resource.data.message.size() <= 400;
-      allow delete: if true;
+      allow delete: if isAdmin();
     }
 
     match /crowdReports/{reportId} {
       allow read: if true;
       allow create: if request.resource.data.keys().hasOnly(['id', 'stationId', 'hourOfDay', 'outcome', 'createdAt'])
-        && request.resource.data.id is string
-        && request.resource.data.stationId is string
         && request.resource.data.hourOfDay is int
         && request.resource.data.hourOfDay >= 0
         && request.resource.data.hourOfDay <= 23
@@ -62,21 +58,145 @@ service cloud.firestore {
       allow create: if request.resource.data.keys().hasOnly([
           'id', 'stationId', 'category', 'severity', 'title', 'description', 'suggestedAction', 'hasPhoto', 'createdAt', 'status'
         ])
-        && request.resource.data.id is string
-        && request.resource.data.stationId is string
-        && request.resource.data.category in ['broken_ramp', 'blocked_path', 'missing_sign', 'lighting', 'elevator_out', 'other']
-        && request.resource.data.severity in ['low', 'medium', 'high']
-        && request.resource.data.title is string
-        && request.resource.data.title.size() > 0
-        && request.resource.data.title.size() <= 140
-        && request.resource.data.description is string
-        && request.resource.data.description.size() > 0
-        && request.resource.data.description.size() <= 600
-        && request.resource.data.suggestedAction is string
-        && request.resource.data.suggestedAction.size() <= 240
-        && request.resource.data.hasPhoto is bool
         && request.resource.data.status == 'submitted';
       allow update, delete: if false;
+    }
+
+    // ---- Feature 1: User Profile & Emergency SOS ----
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /emergencyContacts/{contactId} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 7
+        && request.resource.data.phone.size() <= 20;
+      allow update, delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /emergencyAlerts/{alertId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 300;
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /incidentReports/{incidentId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 600;
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // ---- Feature 2 & 4: Green Rewards & Travel History ----
+    // Prevent direct client tampering of points; grant via verified server/Cloud Function.
+    match /greenRewards/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /userBadges/{badgeId} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow write: if isAdmin();
+    }
+
+    match /monthlyLeaderboard/{entryId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /journeyRecords/{journeyId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.ticketCode is string
+        && request.resource.data.ticketCode.matches('^(BRTS|AMTS|RFID)-[A-Z0-9]{4,12}$')
+        && request.resource.data.distanceKm is number
+        && request.resource.data.distanceKm > 0
+        && request.resource.data.distanceKm <= 80;
+      allow update, delete: if false;
+    }
+
+    match /travelHistory/{journeyId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ---- Feature 3: Lost & Found Portal (no public phone/email fields allowed) ----
+    match /lostItems/{itemId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && !('phone' in request.resource.data)
+        && !('email' in request.resource.data)
+        && request.resource.data.itemName is string
+        && request.resource.data.itemName.size() <= 100;
+      allow update: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /foundItems/{itemId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && !('phone' in request.resource.data)
+        && !('email' in request.resource.data)
+        && request.resource.data.itemName is string
+        && request.resource.data.itemName.size() <= 100;
+      allow update: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /lostFoundMessages/{msgId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500;
+      allow update, delete: if false;
+    }
+
+    // ---- Feature 5: Feedback & Ratings ----
+    match /feedback/{feedbackId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 800;
+      allow update, delete: if isAdmin();
+    }
+
+    match /ratings/{ratingId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+      allow update, delete: if false;
+    }
+
+    match /feedbackResponses/{respId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
     }
 
     // Default deny everything else

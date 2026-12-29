@@ -17,6 +17,7 @@ import type {
   DeadlineGuardianResult,
   Lang,
   ServiceAlert,
+  TimetableTrip,
 } from '../../types/nextbus';
 import { buildRiskExplanation } from '../../utils/nextbusEngine';
 import type { NextBusStrings } from '../../utils/nextbusI18n';
@@ -37,6 +38,7 @@ interface PlanPageProps {
   onApplyParsedIntent: (parsed: DeadlineGuardianResult) => void;
   options: BusOption[];
   alerts: ServiceAlert[];
+  timetable: TimetableTrip[];
   isDark: boolean;
 }
 
@@ -55,6 +57,7 @@ export function PlanPage({
   onApplyParsedIntent,
   options,
   alerts,
+  timetable,
   isDark,
 }: PlanPageProps) {
   const [askText, setAskText] = useState('');
@@ -194,7 +197,7 @@ export function PlanPage({
       )}
 
       {/* Desktop: Results beside Map; Mobile: Single column */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,460px)_1fr] gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,390px)_1fr] xl:grid-cols-[minmax(0,450px)_1fr] gap-4 items-start">
         {/* Left Column: Planner Form + Results */}
         <div className="space-y-4">
           {/* Home Planner Card */}
@@ -538,11 +541,12 @@ export function PlanPage({
         </div>
 
         {/* Right Column (Desktop): Google Maps */}
-        <aside className="lg:sticky lg:top-[100px] h-[340px] lg:h-[calc(100dvh-268px)] min-h-[340px]">
+        <aside className="lg:sticky lg:top-[100px] h-[340px] lg:h-[calc(100dvh-132px)] min-h-[340px]">
           <RouteMap
             lang={lang}
             fromStopId={fromStopId}
             toStopId={toStopId}
+            timetable={timetable}
             isDark={isDark}
             onSelectStop={(id) => {
               if (STATION_MAP[id]) {
@@ -551,7 +555,7 @@ export function PlanPage({
             }}
           />
           <p className="mt-2 text-[11px] text-[#4B5563]">
-            Powered by Google Maps. Station markers reflect sample BRTS geometry.
+            Powered by Google Maps. Station &amp; live bus GPS markers reflect sample BRTS data.
           </p>
         </aside>
       </div>

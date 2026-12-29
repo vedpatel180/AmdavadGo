@@ -1,4 +1,4 @@
-import { Database, Lock, LogOut, Plus, Trash2 } from 'lucide-react';
+import { Database, Leaf, Lock, LogOut, MessageSquare, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { STATIONS } from '../../data/nextbusSeed';
 import {
@@ -7,7 +7,9 @@ import {
   saveTripToFirestore,
   seedSampleDataToFirestore,
 } from '../../lib/firestoreStore';
+import type { FeedbackEntry, RewardConfig } from '../../types/features';
 import type { ServiceAlert, TimetableTrip } from '../../types/nextbus';
+import { DEFAULT_REWARD_CONFIG } from '../../utils/ecoEngine';
 import type { NextBusStrings } from '../../utils/nextbusI18n';
 
 interface AdminPageProps {
@@ -32,6 +34,12 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
   const [alertStationId, setAlertStationId] = useState('');
   const [seeding, setSeeding] = useState(false);
 
+  // Reward config & Feedback moderation state
+  const [rewardConfig, setRewardConfig] = useState<RewardConfig>(DEFAULT_REWARD_CONFIG);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [feedbackList, setFeedbackList] = useState<FeedbackEntry[]>([]);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
   useEffect(() => {
     fetch('/api/admin/status')
       .then((r) => r.json())
@@ -40,6 +48,22 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
       })
       .catch(() => setAuthMode('claimed'));
   }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/rewards/config')
+      .then((r) => r.json())
+      .then((d: { config?: RewardConfig }) => {
+        if (d.config) setRewardConfig(d.config);
+      })
+      .catch(() => {});
+    fetch('/api/feedback')
+      .then((r) => r.json())
+      .then((d: { feedback?: FeedbackEntry[] }) => {
+        if (Array.isArray(d.feedback)) setFeedbackList(d.feedback);
+      })
+      .catch(() => {});
+  }, [token]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,9 +186,69 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
     }
   };
 
+  const handleSaveRewardConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setSavingConfig(true);
+    setStatusMsg(null);
+    try {
+      const resp = await fetch('/api/admin/reward-config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(rewardConfig),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { config: RewardConfig };
+        setRewardConfig(data.config);
+        setStatusMsg('Green Travel Reward configuration saved.');
+      } else if (resp.status === 401) {
+        setToken(null);
+        setAuthError('Session expired. Please sign in again.');
+      } else {
+        setStatusMsg('Failed to update reward configuration.');
+      }
+    } catch {
+      setStatusMsg('Network error updating reward configuration.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleRespondFeedback = async (feedbackId: string) => {
+    const message = (replyDrafts[feedbackId] || '').trim();
+    if (!token || !message) return;
+    setStatusMsg(null);
+    try {
+      const resp = await fetch(`/api/admin/feedback/${encodeURIComponent(feedbackId)}/respond`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ message }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { entry: FeedbackEntry };
+        setFeedbackList((prev) => prev.map((f) => (f.id === feedbackId ? data.entry : f)));
+        setReplyDrafts((prev) => ({ ...prev, [feedbackId]: '' }));
+        setStatusMsg('Official reply published on passenger feedback.');
+      } else if (resp.status === 401) {
+        setToken(null);
+        setAuthError('Session expired. Please sign in again.');
+      } else {
+        setStatusMsg('Could not publish response.');
+      }
+    } catch {
+      setStatusMsg('Network error publishing feedback response.');
+    }
+  };
+
   if (!token) {
     return (
-      <div className="max-w-md mx-auto px-4 py-8 pb-24">
+      <div className="max-w-md mx-auto px-4 py-8 pb-8">
         <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-5 space-y-4">
           <div className="flex items-center gap-2 text-[#12355B]">
             <Lock className="h-5 w-5" aria-hidden="true" />
@@ -217,7 +301,7 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-4 pb-24 space-y-5">
+    <div className="max-w-4xl mx-auto px-4 py-4 pb-8 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#D4D8D2] rounded-[8px] p-4">
         <div>
           <h1 className="text-[20px] font-bold text-[#12355B]">{t.adminTitle}</h1>
@@ -387,6 +471,158 @@ export function AdminPage({ t, timetable, alerts, onDataUpdated }: AdminPageProp
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Green Travel Rewards Config */}
+      <section className="bg-white border border-[#D4D8D2] rounded-[8px] p-4 space-y-3">
+        <div className="flex items-center gap-2 text-[#12355B]">
+          <Leaf className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
+          <h2 className="text-[16px] font-bold">Green Travel Reward Config</h2>
+        </div>
+        <p className="text-[12px] text-[#4B5563]">
+          Adjust points per verified journey, milestone bonuses, and estimated emission factors used by the CO₂ calculator.
+        </p>
+        <form onSubmit={handleSaveRewardConfig} className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">Points / journey</span>
+            <input
+              type="number"
+              min={1}
+              max={200}
+              value={rewardConfig.pointsPerJourney}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, pointsPerJourney: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">Points / km</span>
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={rewardConfig.pointsPerKm}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, pointsPerKm: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">10-trip bonus</span>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              value={rewardConfig.milestone10Bonus}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, milestone10Bonus: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">25-trip bonus</span>
+            <input
+              type="number"
+              min={0}
+              max={2000}
+              value={rewardConfig.milestone25Bonus}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, milestone25Bonus: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">Car kg CO₂/km</span>
+            <input
+              type="number"
+              step="0.01"
+              min={0.05}
+              max={0.6}
+              value={rewardConfig.privateCarKgPerKm}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, privateCarKgPerKm: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">Bike kg CO₂/km</span>
+            <input
+              type="number"
+              step="0.01"
+              min={0.02}
+              max={0.4}
+              value={rewardConfig.motorbikeKgPerKm}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, motorbikeKgPerKm: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block font-semibold text-[#12355B]">Bus kg CO₂/km</span>
+            <input
+              type="number"
+              step="0.005"
+              min={0.005}
+              max={0.2}
+              value={rewardConfig.publicBusKgPerKm}
+              onChange={(e) => setRewardConfig((c) => ({ ...c, publicBusKgPerKm: Number(e.target.value) }))}
+              className="w-full min-h-[38px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2]"
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              disabled={savingConfig}
+              className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-[6px] bg-[#12355B] text-white font-bold text-[12px] cursor-pointer disabled:opacity-60"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{savingConfig ? 'Saving...' : 'Save config'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Passenger Feedback Review & Official Response */}
+      <section className="bg-white border border-[#D4D8D2] rounded-[8px] p-4 space-y-3">
+        <div className="flex items-center gap-2 text-[#12355B]">
+          <MessageSquare className="h-4 w-4 text-[#F28C28]" aria-hidden="true" />
+          <h2 className="text-[16px] font-bold">Passenger Feedback ({feedbackList.length})</h2>
+        </div>
+        {feedbackList.length === 0 ? (
+          <p className="text-[13px] text-[#4B5563]">No passenger feedback submitted to the server yet.</p>
+        ) : (
+          <div className="divide-y divide-[#E5E7E2] space-y-3">
+            {feedbackList.slice(0, 12).map((fb) => (
+              <div key={fb.id} className="pt-3 first:pt-0 space-y-2 text-[13px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-[#12355B]">{fb.serviceType} {fb.routeCode}</span>
+                    <span className="text-[#4B5563]"> · {fb.category.replace('_', ' ')} · {fb.rating}/5 ★</span>
+                  </div>
+                  <span className="text-[11px] font-mono text-[#4B5563]">{fb.authorName}</span>
+                </div>
+                <p className="text-[#1C1C1C]">{fb.description}</p>
+                {fb.response ? (
+                  <div className="p-2.5 rounded-[6px] bg-[#DCFCE7] border border-[#86EFAC] text-[12px] text-[#14532D]">
+                    <strong>Admin reply:</strong> {fb.response.message}
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Write official response..."
+                      value={replyDrafts[fb.id] || ''}
+                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [fb.id]: e.target.value }))}
+                      className="flex-1 min-h-[36px] px-2.5 rounded-[6px] border border-[#CBD0C8] bg-[#F7F7F2] text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleRespondFeedback(fb.id)}
+                      className="min-h-[36px] px-3 inline-flex items-center gap-1 rounded-[6px] bg-[#F28C28] text-[#1C1C1C] font-bold text-[12px] cursor-pointer shrink-0"
+                    >
+                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Reply</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

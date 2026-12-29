@@ -27,6 +27,7 @@ interface AdminAuthRecord {
 
 const activeSessions = new Map<string, number>(); // token -> expiresAtMs
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+let memoryStore: NextBusStoreData | null = null;
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -35,30 +36,42 @@ function ensureDataDir(): void {
 }
 
 export function loadStore(): NextBusStoreData {
-  ensureDataDir();
-  if (!fs.existsSync(STORE_FILE)) {
-    const seed = createInitialSeedStore();
-    fs.writeFileSync(STORE_FILE, JSON.stringify(seed, null, 2), 'utf8');
-    return seed;
-  }
   try {
+    ensureDataDir();
+    if (!fs.existsSync(STORE_FILE)) {
+      const seed = memoryStore ?? createInitialSeedStore();
+      memoryStore = seed;
+      try {
+        fs.writeFileSync(STORE_FILE, JSON.stringify(seed, null, 2), 'utf8');
+      } catch {
+        // Keep in-memory seed if filesystem is read-only
+      }
+      return seed;
+    }
     const raw = fs.readFileSync(STORE_FILE, 'utf8');
     const parsed = JSON.parse(raw) as NextBusStoreData;
     if (!Array.isArray(parsed.timetable) || !Array.isArray(parsed.alerts)) {
       throw new Error('Malformed store');
     }
+    memoryStore = parsed;
     return parsed;
   } catch {
-    const seed = createInitialSeedStore();
-    fs.writeFileSync(STORE_FILE, JSON.stringify(seed, null, 2), 'utf8');
-    return seed;
+    if (!memoryStore) {
+      memoryStore = createInitialSeedStore();
+    }
+    return memoryStore;
   }
 }
 
 export function saveStore(data: NextBusStoreData): NextBusStoreData {
-  ensureDataDir();
   data.updatedAt = new Date().toISOString();
-  fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf8');
+  memoryStore = data;
+  try {
+    ensureDataDir();
+    fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch {
+    // Keep updated in-memory store on read-only environments
+  }
   return data;
 }
 

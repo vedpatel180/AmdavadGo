@@ -77,7 +77,7 @@ export function StationsPage({
   ];
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-4 pb-24 space-y-4">
+    <div className="max-w-4xl mx-auto px-4 py-4 pb-8 space-y-4">
       <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="text-[22px] font-bold text-[#12355B]">{t.stationsTitle}</h1>

@@ -266,27 +266,24 @@ html.dark .border-\[\#FCA5A5\] {
   border-color: #DC2626 !important;
 }
 
-/* Bottom navigation bar: obsidian black, white inactive, orange active accent */
-html.dark nav {
-  background-color: #0D0D10 !important;
+/* Right-side vertical navigation panel: obsidian black, white text, orange active accent */
+html.dark .nb-right-nav {
+  background-color: #131316 !important;
   border-color: #27272A !important;
 }
-html.dark nav button {
-  color: #A1A1AA !important;
+html.dark .nb-right-nav nav button.bg-\[\#12355B\] {
+  background-color: #F97316 !important;
+  color: #09090B !important;
 }
-html.dark nav button svg {
-  color: #A1A1AA !important;
+html.dark .nb-right-nav nav button.bg-\[\#12355B\] svg {
+  color: #09090B !important;
 }
-html.dark nav button.bg-\[\#F7F7F2\] {
-  background-color: #151519 !important;
-  border-top-color: #F97316 !important;
-  color: #FAFAFA !important;
+html.dark .nb-right-nav nav button.bg-\[\#B91C1C\] {
+  background-color: #DC2626 !important;
+  color: #FFFFFF !important;
 }
-html.dark nav button.bg-\[\#F7F7F2\] svg {
-  color: #F97316 !important;
-}
-html.dark nav button:hover {
-  background-color: #151519 !important;
+html.dark .nb-right-nav nav button:not(.bg-\[\#12355B\]):not(.bg-\[\#B91C1C\]):hover {
+  background-color: #1C1C22 !important;
   color: #FAFAFA !important;
 }
 
@@ -319,6 +316,22 @@ html.dark .nb-demo-card {
 html.dark .nb-demo-card .text-\[\#F28C28\] {
   color: #FB923C !important;
 }
+
+/* Keep solid emergency SOS crimson and green confirmation buttons accessible */
+html.dark header button.bg-\[\#B91C1C\],
+html.dark .bg-\[\#B91C1C\] {
+  background-color: #DC2626 !important;
+  color: #FFFFFF !important;
+  border-color: #F87171 !important;
+}
+html.dark .hover\:bg-\[\#991B1B\]:hover {
+  background-color: #B91C1C !important;
+}
+html.dark .bg-\[\#15803D\] {
+  background-color: #16A34A !important;
+  color: #FFFFFF !important;
+}
+
 
 
 

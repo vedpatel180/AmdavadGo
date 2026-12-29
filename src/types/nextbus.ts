@@ -1,6 +1,18 @@
 export type Lang = 'en' | 'hi' | 'gu';
 
-export type PageId = 'plan' | 'stations' | 'card' | 'report' | 'admin';
+export type PageId =
+  | 'plan'
+  | 'voice'
+  | 'stations'
+  | 'card'
+  | 'report'
+  | 'safety'
+  | 'rewards'
+  | 'lostfound'
+  | 'history'
+  | 'feedback'
+  | 'profile'
+  | 'admin';
 
 export type RiskLevel = 'safe' | 'tight' | 'late';
 

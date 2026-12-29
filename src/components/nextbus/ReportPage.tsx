@@ -208,7 +208,7 @@ export function ReportPage({ lang, t, barrierReports, onSubmitted }: ReportPageP
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-4 pb-24 space-y-4">
+    <div className="max-w-3xl mx-auto px-4 py-4 pb-8 space-y-4">
       <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-4 space-y-4">
         <div>
           <h1 className="text-[22px] font-bold text-[#12355B]">{t.reportTitle}</h1>

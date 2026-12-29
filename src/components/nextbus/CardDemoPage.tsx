@@ -1,7 +1,10 @@
 import { CreditCard, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { STATIONS, STATION_MAP, getStationName } from '../../data/nextbusSeed';
+import { saveVerifiedJourney } from '../../lib/featuresService';
+import type { VerifiedJourneyRecord } from '../../types/features';
 import type { Lang, RfidCardState } from '../../types/nextbus';
+import { calculateTripEmissions, round2 } from '../../utils/ecoEngine';
 import { computeFare } from '../../utils/nextbusEngine';
 import type { NextBusStrings } from '../../utils/nextbusI18n';
 
@@ -10,9 +13,20 @@ interface CardDemoPageProps {
   t: NextBusStrings;
   card: RfidCardState;
   onUpdateCard: (next: RfidCardState) => void;
+  uid?: string;
+  userName?: string;
+  onJourneyCompleted?: (record: VerifiedJourneyRecord) => void;
 }
 
-export function CardDemoPage({ lang, t, card, onUpdateCard }: CardDemoPageProps) {
+export function CardDemoPage({
+  lang,
+  t,
+  card,
+  onUpdateCard,
+  uid,
+  userName,
+  onJourneyCompleted,
+}: CardDemoPageProps) {
   const [stationId, setStationId] = useState('rto');
   const [isAC, setIsAC] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -60,7 +74,48 @@ export function CardDemoPage({ lang, t, card, onUpdateCard }: CardDemoPageProps)
         ...card.history.slice(0, 14),
       ],
     });
-    setFeedback(`Simulated fare deducted: ₹${fare}. Remaining demo balance: ₹${nextBalance}.`);
+
+    if (uid && from.id !== to.id) {
+      const approxDist = round2(
+        Math.max(
+          1.2,
+          Math.hypot((to.lat - from.lat) * 111, (to.lng - from.lng) * 102) * 1.25,
+        ),
+      );
+      const calc = calculateTripEmissions(approxDist, 'BRTS');
+      const nowDate = new Date();
+      const ticketCode = `RFID-${String(nowDate.getTime()).slice(-6)}`;
+      const record: VerifiedJourneyRecord = {
+        id: `jr_${nowDate.getTime()}`,
+        uid,
+        userName: userName || 'Passenger',
+        serviceType: 'BRTS',
+        routeCode: '1',
+        busNumber: card.cardId,
+        fromStopId: from.id,
+        fromStopName: from.name,
+        toStopId: to.id,
+        toStopName: to.name,
+        journeyDate: nowDate.toISOString().slice(0, 10),
+        journeyTime: nowDate.toTimeString().slice(0, 5),
+        distanceKm: approxDist,
+        fareInr: fare,
+        ticketCode,
+        verificationMethod: 'rfid_tap_out',
+        pointsEarned: calc.pointsEarned,
+        privateCarKg: calc.privateCarKg,
+        publicTransitKg: calc.publicTransitKg,
+        carbonSavedKg: calc.savedVsCarKg,
+        createdAt: nowDate.toISOString(),
+      };
+      void saveVerifiedJourney(record).catch(() => {});
+      onJourneyCompleted?.(record);
+      setFeedback(
+        `Simulated fare deducted: ₹${fare}. Remaining demo balance: ₹${nextBalance}. Logged verified ride (${ticketCode}) for +${calc.pointsEarned} Green Points!`,
+      );
+    } else {
+      setFeedback(`Simulated fare deducted: ₹${fare}. Remaining demo balance: ₹${nextBalance}.`);
+    }
   };
 
   const handleTopUp = (amount: number) => {
@@ -102,7 +157,7 @@ export function CardDemoPage({ lang, t, card, onUpdateCard }: CardDemoPageProps)
       : 5;
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-4 pb-24 space-y-4">
+    <div className="max-w-2xl mx-auto px-4 py-4 pb-8 space-y-4">
       <div className="bg-white border border-[#D4D8D2] rounded-[8px] p-4 space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div>

@@ -19,6 +19,13 @@ import {
   verifyAdminSession,
 } from './src/server/store';
 import { planNextBusOptions } from './src/utils/nextbusEngine';
+import { computeLiveBusPositions } from './src/utils/busGps';
+import {
+  DEFAULT_REWARD_CONFIG,
+  calculateTripEmissions,
+  isValidTicketCode,
+} from './src/utils/ecoEngine';
+import type { FeedbackEntry, RewardConfig } from './src/types/features';
 import type { BarrierReport, ComfortPreferences, CrowdReportType, Lang } from './src/types/nextbus';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -144,6 +151,65 @@ async function createServer() {
       },
     });
     res.json({ options, alerts: store.alerts });
+  });
+
+  // ---- Real-Time Live Bus GPS Feed (server-authoritative SSE + snapshot) ----
+  const gpsClients = new Set<Response>();
+  let gpsInterval: ReturnType<typeof setInterval> | null = null;
+
+  const buildGpsPayload = () => {
+    const store = loadStore();
+    const now = Date.now();
+    return {
+      buses: computeLiveBusPositions(store.timetable, now),
+      updatedAt: new Date(now).toISOString(),
+      mode: 'simulated_gps',
+    };
+  };
+
+  const stopGpsTickerIfIdle = () => {
+    if (gpsClients.size === 0 && gpsInterval) {
+      clearInterval(gpsInterval);
+      gpsInterval = null;
+    }
+  };
+
+  app.get('/api/buses/live', (_req: Request, res: Response) => {
+    res.json(buildGpsPayload());
+  });
+
+  app.get('/api/buses/stream', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    // Send initial snapshot immediately
+    res.write(`event: gps\ndata: ${JSON.stringify(buildGpsPayload())}\n\n`);
+    gpsClients.add(res);
+
+    if (!gpsInterval) {
+      gpsInterval = setInterval(() => {
+        if (gpsClients.size === 0) {
+          stopGpsTickerIfIdle();
+          return;
+        }
+        const chunk = `event: gps\ndata: ${JSON.stringify(buildGpsPayload())}\n\n`;
+        for (const client of gpsClients) {
+          try {
+            client.write(chunk);
+          } catch {
+            gpsClients.delete(client);
+          }
+        }
+      }, 2000);
+    }
+
+    req.on('close', () => {
+      gpsClients.delete(res);
+      stopGpsTickerIfIdle();
+    });
   });
 
   // ---- Anonymous Crowd Reports (powers Left-Behind Forecast) ----
@@ -537,6 +603,136 @@ Return targetTime in 24-hour HH:MM format (e.g. "10:00") or null if unclear.`,
       return;
     }
     res.json({ alerts: updated.alerts });
+  });
+
+  // ---- Feature 2 & 5: Server-Side Reward Config, Verification & Feedback ----
+  let rewardConfig: RewardConfig = { ...DEFAULT_REWARD_CONFIG };
+  const claimedTickets = new Set<string>();
+  const serverFeedback: FeedbackEntry[] = [];
+  const feedbackCooldowns = new Map<string, number>();
+
+  app.get('/api/rewards/config', (_req: Request, res: Response) => {
+    res.json({ config: rewardConfig });
+  });
+
+  app.patch('/api/admin/reward-config', requireAdmin, (req: Request, res: Response) => {
+    const body = req.body as Partial<RewardConfig>;
+    const next: RewardConfig = { ...rewardConfig };
+    const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+    };
+    next.pointsPerJourney = Math.round(clampNum(body.pointsPerJourney, 1, 200, next.pointsPerJourney));
+    next.pointsPerKm = Math.round(clampNum(body.pointsPerKm, 0, 20, next.pointsPerKm));
+    next.milestone10Bonus = Math.round(clampNum(body.milestone10Bonus, 0, 1000, next.milestone10Bonus));
+    next.milestone25Bonus = Math.round(clampNum(body.milestone25Bonus, 0, 2000, next.milestone25Bonus));
+    next.privateCarKgPerKm = clampNum(body.privateCarKgPerKm, 0.05, 0.6, next.privateCarKgPerKm);
+    next.motorbikeKgPerKm = clampNum(body.motorbikeKgPerKm, 0.02, 0.4, next.motorbikeKgPerKm);
+    next.publicBusKgPerKm = clampNum(body.publicBusKgPerKm, 0.005, 0.2, next.publicBusKgPerKm);
+    rewardConfig = next;
+    res.json({ config: rewardConfig });
+  });
+
+  app.post('/api/rewards/verify-journey', (req: Request, res: Response) => {
+    const body = req.body as Partial<{
+      uid: string;
+      ticketCode: string;
+      distanceKm: number;
+      serviceType: 'BRTS' | 'AMTS';
+    }>;
+    const uid = String(body.uid || '').trim();
+    const ticketCode = String(body.ticketCode || '').trim().toUpperCase();
+    const distanceKm = Number(body.distanceKm);
+    const serviceType = body.serviceType === 'AMTS' ? 'AMTS' : 'BRTS';
+
+    if (!uid) {
+      res.status(401).json({ error: 'Sign in required to verify journeys.' });
+      return;
+    }
+    if (!isValidTicketCode(ticketCode)) {
+      res.status(400).json({ error: 'Enter a valid ticket code (e.g. BRTS-AB12CD, AMTS-9921, or RFID-10293).' });
+      return;
+    }
+    const claimKey = `${uid}:${ticketCode}`;
+    if (claimedTickets.has(claimKey)) {
+      res.status(409).json({ error: 'This ticket code has already been claimed.' });
+      return;
+    }
+    if (!Number.isFinite(distanceKm) || distanceKm < 0.5 || distanceKm > 80) {
+      res.status(400).json({ error: 'Distance must be between 0.5 and 80 km.' });
+      return;
+    }
+    claimedTickets.add(claimKey);
+    const calc = calculateTripEmissions(distanceKm, serviceType, rewardConfig);
+    res.status(201).json({ verified: true, ticketCode, ...calc });
+  });
+
+  app.get('/api/feedback', (_req: Request, res: Response) => {
+    res.json({ feedback: serverFeedback.slice(0, 80) });
+  });
+
+  app.post('/api/feedback', (req: Request, res: Response) => {
+    const body = req.body as Partial<FeedbackEntry>;
+    const uid = String(body.uid || '').trim();
+    const rating = Number(body.rating);
+    const routeCode = String(body.routeCode || '').trim().slice(0, 20);
+    const description = String(body.description || '').trim().slice(0, 800);
+
+    if (!uid || !routeCode || !description) {
+      res.status(400).json({ error: 'Authenticated user, route, and feedback description are required.' });
+      return;
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      res.status(400).json({ error: 'Rating must be between 1 and 5 stars.' });
+      return;
+    }
+    const cooldownKey = `${uid}:${routeCode}:${body.category || 'other'}`;
+    const lastTs = feedbackCooldowns.get(cooldownKey) ?? 0;
+    if (Date.now() - lastTs < 60_000) {
+      res.status(429).json({ error: 'Please wait 1 minute before submitting duplicate feedback for the same route.' });
+      return;
+    }
+    feedbackCooldowns.set(cooldownKey, Date.now());
+
+    const entry: FeedbackEntry = {
+      id: body.id && typeof body.id === 'string' ? body.id.slice(0, 64) : `fb_${Date.now()}`,
+      uid,
+      authorName: String(body.authorName || 'Passenger').slice(0, 60),
+      serviceType: body.serviceType === 'AMTS' ? 'AMTS' : 'BRTS',
+      busNumber: String(body.busNumber || '').slice(0, 30),
+      routeCode,
+      stopName: String(body.stopName || '').slice(0, 80),
+      rating: rating as 1 | 2 | 3 | 4 | 5,
+      category: (body.category || 'other') as FeedbackEntry['category'],
+      description,
+      photoUrl: typeof body.photoUrl === 'string' && body.photoUrl.startsWith('https://') ? body.photoUrl : undefined,
+      createdAt: body.createdAt || new Date().toISOString(),
+    };
+    serverFeedback.unshift(entry);
+    if (serverFeedback.length > 120) serverFeedback.length = 120;
+    res.status(201).json({ entry });
+  });
+
+  app.post('/api/admin/feedback/:id/respond', requireAdmin, (req: Request, res: Response) => {
+    const id = String(req.params.id || '');
+    const message = String((req.body as { message?: string })?.message || '').trim().slice(0, 400);
+    if (!message) {
+      res.status(400).json({ error: 'Response message is required.' });
+      return;
+    }
+    const target = serverFeedback.find((f) => f.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Feedback entry not found on server.' });
+      return;
+    }
+    target.response = {
+      id: `fbr_${Date.now()}`,
+      feedbackId: id,
+      responderRole: 'admin',
+      message,
+      createdAt: new Date().toISOString(),
+    };
+    res.json({ entry: target });
   });
 
   // ---- Static / Vite Middleware ----
