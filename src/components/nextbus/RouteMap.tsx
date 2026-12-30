@@ -218,9 +218,6 @@ function LeafletCorridorMap({
 
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
-      if (lastBoundsRef.current.length >= 2) {
-        map.fitBounds(lastBoundsRef.current, { padding: [60, 60], maxZoom: 12 });
-      }
     });
     ro.observe(el);
 

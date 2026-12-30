@@ -447,7 +447,6 @@ export function LoginPage({
       </main>
 
       <footer className="py-4 px-4 text-center text-[11px] text-[#4B5563]">
-        {c.notice}
       </footer>
     </div>
   );

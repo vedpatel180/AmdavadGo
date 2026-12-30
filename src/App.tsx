@@ -547,13 +547,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Compact unofficial / sample data notice strip */}
-        <div className="bg-[#FFF8EB] text-[#6B3A06] border-b border-[#F28C28]/40">
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 py-1 text-[11px] font-medium flex flex-wrap items-center justify-between gap-2">
-            <span>{t.unofficialBanner}</span>
-            {dataError && <span className="text-[#9A3412] font-semibold">{dataError}</span>}
-          </div>
-        </div>
       </header>
 
       {/* Main layout: Page content on left, sticky Navigation panel on right */}
